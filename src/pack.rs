@@ -30,7 +30,7 @@ use serde_json::json;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
 pub const KIND: &str = "doa3";
 /// What a conversion can leave out (`skip`).
 pub const OPTIONAL: [&str; 1] = ["music"];
@@ -333,10 +333,11 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
         v["name"] = json!(name);
         v["voice"] = json!(format!("voice_{voice}"));
         v["motions"] = json!(motions(file)?);
-        (v["weight"], v["song"]) = {
-            let (weight, song) = fight::person(&game.exe, skeleton)?;
-            (json!(weight), json!(song))
+        (v["weight"], v["song"], v["cries"]) = {
+            let (weight, song, cries) = fight::person(&game.exe, skeleton)?;
+            (json!(weight), json!(song), json!(cries))
         };
+        v["head"] = json!(fight::head(&game.exe, skeleton)?);
         v["profile"] = json!(profile(&game.exe, id)?);
         v["skeleton"] = json!(character::skeleton(&game.exe, skeleton)?);
         let own = costumes.iter().map(|e| stem(&e.path)).filter(|c| c.starts_with(id));

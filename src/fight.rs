@@ -33,12 +33,18 @@ const LAUNCHES: u32 = 0x32_f068;
 const GRAVITIES: u32 = 0x32_f860;
 /// Per fighter f32: how far they are thrown.
 const WEIGHTS: u32 = 0x32_fa40;
+/// Per fighter 3 of u32: what they cry (op 0x3F), and 3 more of 6 (op 0x58; the other 3 are English).
+const CRIES: [(u32, usize); 2] = [(0x32_e358, 3), (0x32_e488, 6)];
+/// Per fighter: a pointer to the limits of the head (3 records: the usual ones first), one to the eyes', 0, f32
+/// (0x8EAE0, 0x8F5A0).
+const HEADS: u32 = 0x32_edf8;
 /// Per fighter u8: their song.
 const SONGS: u32 = 0x30_6ae0;
 /// 0xE a part of a throw's damage (in the victim's), 0x13 the camera shakes, 0x15 the motion stops for so long,
-/// 0x1A .. 0x1B a hold can catch it, 0x20 the stunned cannot hold, 0x22 / 0x2D the sound of a hit / a counter hit,
+/// 0x1A .. 0x1B a hold can catch it, 0x20 the stunned cannot hold, 0x22 / 0x2D how the next hit / counter hit
+/// sounds, 0x23 (in the victim's) there it does, 0x3F / 0x58 one of `CRIES`, 0x51 / 0x52 a step / a body on the floor,
 /// 9 / 0x39 .. 0x3A the next of a string can start.
-const KEPT: [u16; 11] = [9, 0xe, 0x13, 0x15, 0x1a, 0x1b, 0x20, 0x22, 0x2d, 0x39, 0x3a];
+const KEPT: [u16; 16] = [9, 0xe, 0x13, 0x15, 0x1a, 0x1b, 0x20, 0x22, 0x23, 0x2d, 0x39, 0x3a, 0x3f, 0x51, 0x52, 0x58];
 
 /// How many bytes follow a command's op.
 fn args(op: u8) -> Result<usize> {
@@ -189,10 +195,27 @@ pub fn common(exe: &Xbe, anime: &[u8]) -> Result<Value> {
     }))
 }
 
-/// What the executable has of the fighter with this number: how far they are thrown, their song.
-pub fn person(exe: &Xbe, id: usize) -> Result<(f32, u8)> {
+/// How the head of the fighter with this number may turn: 8 of i16 (pitch from .. to, yaw to .. from, what is added to
+/// each, how much of the yaw makes it lean and roll, in 256ths), how high over the neck it looks from, and round what
+/// the left eye may turn: 9 of pitch, yaw, the last the first again.
+pub fn head(exe: &Xbe, id: usize) -> Result<([i16; 8], f32, [[i16; 2]; 9])> {
+    let d = exe.at(HEADS)?.get(16 * id..16 * id + 16).context("no head")?;
+    let limits = exe.at(u32le(d, 0))?.get(..16).context("no limits of a head")?;
+    let eyes = exe.at(u32le(d, 4))?.get(..36).context("no limits of the eyes")?;
+    let angle = |d: &[u8], i: usize| u16le(d, 2 * i) as i16;
+    let round = std::array::from_fn(|i| [angle(eyes, 2 * i), angle(eyes, 2 * i + 1)]);
+    Ok((std::array::from_fn(|i| angle(limits, i)), f32le(d, 12), round))
+}
+
+/// What the executable has of the fighter with this number: how far they are thrown, their song, their cries.
+pub fn person(exe: &Xbe, id: usize) -> Result<(f32, u8, Vec<u16>)> {
     let weight = exe.at(WEIGHTS)?.get(4 * id..4 * id + 4).context("no weight")?;
-    Ok((f32le(weight, 0), *exe.at(SONGS)?.get(id).context("no song")?))
+    let mut cries = Vec::new();
+    for (at, n) in CRIES {
+        let list = exe.at(at)?.get(4 * n * id..4 * n * id + 12).context("no cries")?;
+        cries.extend(list.as_chunks::<4>().0.iter().map(|c| u16le(c, 0)));
+    }
+    Ok((f32le(weight, 0), *exe.at(SONGS)?.get(id).context("no song")?, cries))
 }
 
 /// A fighter's file as JSON: the numbers above as they are, the commands' bytes in reading order.
