@@ -1,0 +1,1244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dead or Alive 3 Asset Gallery</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%23e0464e%22/%3E%3C/svg%3E">
+<style>
+:root{--bg:#111316;--panel:#1a1d22;--panel2:#22262c;--fg:#e8e8ea;--muted:#9aa0a8;--accent:#e0464e;--line:#2c3138;--chk1:#2a2e34;--chk2:#1f2227;--vp:#2b2f36}
+:root[data-theme="light"]{--bg:#f4f4f6;--panel:#fff;--panel2:#eceef1;--fg:#16181c;--muted:#5d636b;--accent:#c4323a;--line:#d8dbe0;--chk1:#e6e8eb;--chk2:#f7f7f8;--vp:#cfd3d9}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;display:flex;flex-direction:column}
+header{background:var(--panel);border-bottom:1px solid var(--line);padding:8px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;flex:none}
+header h1{font-size:16px;margin:0 8px 0 0}
+header h1 b{color:var(--accent)}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+button,.btn{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit;text-decoration:none}
+button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+input[type=search],select{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit;min-width:0}
+#spacer{flex:1}
+#ver{color:var(--muted);font-size:11px}
+#err{display:none;position:fixed;left:16px;right:16px;bottom:16px;z-index:30;background:#5a1d22;color:#fff;border:1px solid #e0464e;border-radius:8px;padding:10px 12px;font-size:13px;white-space:pre-wrap}
+main{flex:1;min-height:0;display:flex}
+.side{width:240px;flex:none;border-right:1px solid var(--line);overflow:auto;padding:10px;background:var(--bg)}
+.side.right{border-right:0;border-left:1px solid var(--line);width:280px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.side h3{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:10px 4px 6px}
+.side a{display:flex;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:5px;color:var(--muted);text-decoration:none;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden}
+.side a.on,.side a:hover{background:var(--panel2);color:var(--fg)}
+.side a small{opacity:.6}
+.chips{display:flex;flex-wrap:wrap;gap:4px;padding:0 4px}
+.chips button{padding:3px 8px;font-size:12px}
+.vpwrap{flex:1;min-width:0;position:relative;background:var(--vp)}
+.vp{position:absolute;inset:0;outline:none}
+.vp canvas{display:block}
+.hud{position:absolute;left:10px;top:10px;right:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;pointer-events:none}
+.hud>*{pointer-events:auto}
+.tag{background:rgba(0,0,0,.55);color:#fff;border-radius:6px;padding:4px 8px;font-size:12px}
+.hud label{background:rgba(0,0,0,.55);color:#fff;border-radius:6px;padding:4px 8px;font-size:12px;display:flex;gap:5px;align-items:center}
+.help{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.55);color:#ddd;border-radius:6px;padding:6px 10px;font-size:12px;line-height:1.5;pointer-events:none}
+.status{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;pointer-events:none;text-shadow:0 1px 3px #000}
+.animlist{flex:1;overflow:auto;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.animlist div{padding:4px 10px;font-size:13px;cursor:pointer;display:flex;justify-content:space-between;border-bottom:1px solid var(--line)}
+.animlist div:hover{background:var(--panel2)}
+.animlist div.on{background:var(--accent);color:#fff}
+.animlist div small{opacity:.7}
+.transport{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.transport input[type=range]{flex:1;min-width:80px}
+.small{font-size:12px;color:var(--muted)}
+#content{flex:1;overflow:auto;padding:16px;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:pointer;display:flex;flex-direction:column}
+.card:hover{border-color:var(--accent)}
+.thumb{aspect-ratio:1;background:repeating-conic-gradient(var(--chk1) 0 25%,var(--chk2) 0 50%) 0 0/16px 16px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.thumb img{max-width:100%;max-height:100%;image-rendering:pixelated}
+.meta{padding:6px 8px;font-size:12px}
+.meta b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta span{color:var(--muted)}
+.list{display:flex;flex-direction:column;gap:6px}
+.row{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px;flex-wrap:wrap}
+.row b{min-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row span{color:var(--muted);font-size:12px;min-width:90px}
+.row audio{flex:1;height:32px;min-width:160px}
+.row a{color:var(--muted);font-size:12px}
+.empty{color:var(--muted);padding:40px;text-align:center}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;z-index:20;align-items:center;justify-content:center;padding:20px}
+#modal.open{display:flex}
+#box{background:var(--panel);border:1px solid var(--line);border-radius:10px;max-width:min(1200px,96vw);max-height:94vh;width:100%;display:flex;flex-direction:column;overflow:hidden}
+#box .top{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line)}
+#box .top b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mbody{overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;align-items:center}
+#mbody img.full{max-width:100%;image-rendering:pixelated;background:repeating-conic-gradient(var(--chk1) 0 25%,var(--chk2) 0 50%) 0 0/16px 16px}
+#mbody video{max-width:100%;max-height:75vh}
+@media (max-width:860px){
+  main{flex-direction:column}
+  .side,.side.right{width:auto;max-height:30vh;border:0;border-bottom:1px solid var(--line)}
+  .vpwrap{min-height:55vh}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Dead or Alive <b>3</b></h1>
+  <nav id="tabs"></nav>
+  <span id="spacer"></span>
+  <button id="theme" title="Toggle light/dark">Theme</button>
+</header>
+<main id="main"></main>
+<div id="err"></div>
+<div id="modal"><div id="box"><div class="top"><b id="mtitle"></b><button id="mclose">Close</button></div><div id="mbody"></div></div></div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+const $ = s => document.querySelector(s);
+// Surface any failure on the page instead of leaving an empty view.
+let lastDetails = '';
+function glInfo() {
+  try {
+    const c = document.createElement('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (!gl) return 'WebGL: unavailable';
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return 'WebGL: ' + (gl instanceof WebGL2RenderingContext ? '2' : '1') + ' | ' + (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  } catch (e) { return 'WebGL: error ' + e.message; }
+}
+function showError(msg, err) {
+  const e = $('#err');
+  lastDetails = ['Problem: ' + msg, err && err.stack ? 'Stack: ' + err.stack.split('\n').slice(0, 6).join(' | ') : '',
+    'Page: ' + location.href, 'Browser: ' + navigator.userAgent, glInfo(),].filter(Boolean).join('\n');
+  e.style.display = 'block';
+  e.innerHTML = '';
+  const t = document.createElement('div'); t.textContent = 'Problem: ' + msg; e.appendChild(t);
+  const b = document.createElement('button'); b.textContent = 'Copy details'; b.style.marginTop = '6px';
+  b.onclick = ev => { ev.stopPropagation(); navigator.clipboard?.writeText(lastDetails).then(() => b.textContent = 'Copied', () => { b.textContent = 'Select the text below'; }); };
+  const close = document.createElement('button'); close.textContent = 'Dismiss'; close.style.margin = '6px 0 0 6px';
+  close.onclick = ev => { ev.stopPropagation(); e.style.display = 'none'; };
+  const pre = document.createElement('pre'); pre.textContent = lastDetails; pre.style.cssText = 'font-size:11px;opacity:.8;white-space:pre-wrap;margin:8px 0 0;user-select:text';
+  e.append(b, close, pre);
+}
+// "ResizeObserver loop ..." is a benign browser notice, not a failure: never show it.
+window.addEventListener('error', e => { if (/ResizeObserver loop/.test(e.message || '')) { e.stopImmediatePropagation(); return; } showError(e.message || String(e.error), e.error); });
+window.addEventListener('unhandledrejection', e => showError((e.reason && e.reason.message) || String(e.reason), e.reason));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDur = s => s == null ? '' : `${Math.floor(s/60)}:${String(Math.round(s%60)).padStart(2,'0')}`;
+const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+// display names derived from the game's own file names
+const FIGHTER = {zac:'Zack',tin:'Tina',jan:'Jann Lee',kte:'Ein',ryu:'Ryu Hayabusa',kas:'Kasumi',gen:'Gen Fu',hik:'Helena',bay:'Leon',
+  bas:'Bass',nin:'Hayate',lei:'Leifang',aya:'Ayane',kor:'Hitomi',bni:'Genra',sui:'Brad Wong',gok:'Christie',chi:'Old man (chi)',sam:'Bayman'};
+
+// The fighters' themes in the order of the game's own list, then the menus' and the endings' songs.
+const MUSIC = ['Kasumi', 'Gen Fu', 'Leifang', 'Leon', 'Genra', 'Jann Lee', 'Ryu Hayabusa', 'Tina', 'Bass', 'Bayman', 'Ayane', 'Helena', 'Hayate',
+  'Brad Wong', 'Hitomi', 'Christie', 'Zack', 'Character select', 'Name entry', 'Training', 'TGS', 'Ending c14', 'Amazing', 'Home Tonight', 'Nine Lives'];
+const musicName = a => `${a.name} ${MUSIC[+a.name] || ''}`.trim();
+
+const TABS = [
+  ['fighters', 'Fighters'], ['levels', 'Levels'], ['images', 'Images'], ['music', 'Music'], ['sound', 'Sound'], ['video', 'Movies'],
+];
+let manifest = { assets: [] };
+let current = null, cleanup = null;
+
+if (store.get('doa3-theme')) document.documentElement.dataset.theme = store.get('doa3-theme');
+$('#theme').onclick = () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? 'dark' : 'light'; store.set('doa3-theme', r.dataset.theme); };
+
+const assetsOf = {
+  fighters: () => manifest.assets.filter(a => a.kind === 'model' && a.group.startsWith('Characters/')),
+  levels: () => manifest.assets.filter(a => a.kind === 'stage'),
+  images: () => manifest.assets.filter(a => a.kind === 'image'),
+  music: () => manifest.assets.filter(a => a.kind === 'music'),
+  sound: () => manifest.assets.filter(a => a.kind === 'audio'),
+  video: () => manifest.assets.filter(a => a.kind === 'video'),
+};
+
+async function boot() {
+  try { manifest = await (await fetch('manifest.json', { cache: 'no-store' })).json(); }
+  catch { $('#main').innerHTML = '<div class="empty">Could not load manifest.json. Start the gallery with <code>doa3conv serve out</code>.</div>'; return; }
+  const tabs = TABS.filter(([k]) => assetsOf[k]().length);
+  $('#tabs').innerHTML = tabs.map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('');
+  $('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) show(b.dataset.k); };
+  const [want, item] = (location.hash || '').slice(1).split('/');
+  if (want === 'levels' && item) store.set('doa3-stage', item);
+  show(tabs.some(t => t[0] === want) ? want : (tabs[0] || [''])[0]);
+}
+
+function show(tab) {
+  if (cleanup) { cleanup(); cleanup = null; }
+  current = tab;
+  history.replaceState(null, '', '#' + tab);
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.k === tab));
+  const main = $('#main');
+  main.innerHTML = '';
+  if (tab === 'fighters') fighters(main);
+  else if (tab === 'levels') levels(main);
+  else browse(main, tab);
+}
+
+// ------------------------------------------------------------------ shared 3D viewport
+let THREE, GLTFLoader, OrbitControls;
+async function three() {
+  if (!THREE) try {
+    THREE = await import('three');
+    ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'));
+    ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
+  } catch (e) {
+    showError('Could not load the 3D library from cdn.jsdelivr.net (' + e.message + '). The 3D views need an internet connection.');
+    throw e;
+  }
+}
+
+function makeViewport(wrap, opts = {}) {
+  const el = document.createElement('div'); el.className = 'vp'; el.tabIndex = 0; wrap.prepend(el);
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: !!opts.logDepth }); }
+  catch (e) { showError('WebGL is not available in this browser (' + e.message + '). Enable hardware acceleration or try Chrome/Firefox.'); throw e; }
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.domElement.style.cssText = 'display:block;width:100%;height:100%';
+  el.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue('--vp').trim() || '#2b2f36');
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.02, 20000);
+  const clock = new THREE.Clock();
+  const ticks = new Set();
+  // Resize only the drawing buffer (the canvas is sized by CSS), and do it on the next frame,
+  // so the observer never changes layout inside its own callback.
+  let sized = '';
+  const size = () => {
+    const w = el.clientWidth || 1, h = el.clientHeight || 1;
+    if (sized === w + 'x' + h) return;
+    sized = w + 'x' + h;
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  };
+  let pending = 0;
+  const ro = new ResizeObserver(() => { if (!pending) pending = requestAnimationFrame(() => { pending = 0; size(); }); });
+  ro.observe(el); size();
+  let raf = 0;
+  const loop = () => { raf = requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), 0.1); ticks.forEach(f => f(dt)); renderer.render(scene, camera); };
+  loop();
+  return { el, renderer, scene, camera, ticks, dispose() { cancelAnimationFrame(raf); ro.disconnect(); disposeTree(scene); renderer.dispose(); } };
+}
+
+function disposeTree(obj) {
+  obj.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) [].concat(o.material).forEach(m => { for (const k in m) if (m[k] && m[k].isTexture) m[k].dispose(); m.dispose(); });
+  });
+}
+
+const gltfCache = new Map();
+function loadGltf(url) {
+  if (!gltfCache.has(url)) gltfCache.set(url, new GLTFLoader().loadAsync(url).catch(e => { gltfCache.delete(url); throw e; }));
+  return gltfCache.get(url);
+}
+
+function setAlphaCutout(root, on) {
+  root.traverse(o => o.material && [].concat(o.material).forEach(m => {
+    if (m.userData.origAlphaTest === undefined) m.userData.origAlphaTest = m.alphaTest;
+    m.alphaTest = on ? m.userData.origAlphaTest : 0; m.needsUpdate = true;
+  }));
+}
+
+function check(label, init, fn) {
+  const l = document.createElement('label'); const c = document.createElement('input'); c.type = 'checkbox'; c.checked = init;
+  c.onchange = () => fn(c.checked); l.append(c, document.createTextNode(label)); return l;
+}
+
+// ------------------------------------------------------------------ hair and clothes
+// The game moves them with a solver, not with recorded motions: chains (0x42540) and cloth grids (0x403F0), 60 steps a
+// second. The models carry its numbers (docs/formats.md).
+const V = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s], len: a => Math.hypot(a[0], a[1], a[2]),
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  long: (a, l) => { const n = V.len(a); return n > 0 ? V.mul(a, l / n) : a; },
+  // by a rigid matrix: a direction, a point, a direction and a point back into its space
+  dir: (e, a) => [0, 1, 2].map(i => e[i] * a[0] + e[i + 4] * a[1] + e[i + 8] * a[2]),
+  at: (e, a) => [0, 1, 2].map(i => e[i] * a[0] + e[i + 4] * a[1] + e[i + 8] * a[2] + e[i + 12]),
+  undir: (e, a) => [0, 4, 8].map(i => e[i] * a[0] + e[i + 1] * a[1] + e[i + 2] * a[2]),
+  into: (e, a) => V.undir(e, [a[0] - e[12], a[1] - e[13], a[2] - e[14]]),
+};
+const clamp = (x, a, b) => Math.min(Math.max(x, a), b);
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+// how far to move a point at `d` from a shape's middle for it to lie on its surface
+const push = (d, r, inside) => { const l = V.len(d); return l === 0 || (inside ? l <= r : l >= r) ? null : V.mul(d, (r - l) / l); };
+const beyond = (x, a, b) => x > b ? x - b : x < a ? x - a : 0;
+// a capsule along an axis: the two other axes its middle is given in
+const AROUND = [[2, 1, 0], [0, 2, 1], [0, 1, 2]];
+const cone = (z, q) => z > q[5] ? [q[3], z - q[5]] : z < q[4] ? [q[2], z - q[4]] : [(q[3] - q[2]) * (z - q[4]) / (q[5] - q[4]) + q[2], 0];
+
+// The move that takes a point out of a shape (kinds 0..7: 0x3A1B0 ..), or null.
+function outOf({ kind, p: q }, p) {
+  if (kind === 0) {
+    const gaps = [p[0] - q[0], q[1] - p[0], p[1] - q[2], q[3] - p[1], p[2] - q[4], q[5] - p[2]];
+    const i = gaps.indexOf(Math.min(...gaps));
+    if (gaps[i] < 0) return null;
+    const m = [0, 0, 0]; m[i >> 1] = i & 1 ? gaps[i] : -gaps[i]; return m;
+  }
+  if (kind === 1) {
+    const r = (q[5] - q[4]) / 2;
+    if ([0, 1, 2].some(i => p[i] <= q[2 * i] || p[i] >= q[2 * i + 1])) return null;
+    return push([beyond(p[0], q[0] + r, q[1] - r), beyond(p[1], q[2] + r, q[3] - r), p[2] - q[4] - r], r);
+  }
+  if (kind === 2 || kind === 6) {
+    const [u, v, w] = AROUND[clamp(q[0] | 0, 0, 2)], d = [];
+    d[u] = p[u] - q[1]; d[v] = p[v] - q[2]; d[w] = beyond(p[w], q[4], q[5]);
+    return push(d, q[3], kind === 6);
+  }
+  if (kind === 3) return push(V.sub(p, q), q[3]);
+  if (kind === 4) { const m = push([0, 1, 2].map(i => (p[i] - q[i]) / q[3 + i]), 1); return m && m.map((x, i) => x * q[3 + i]); }
+  if (kind === 5) return [0, 1, 2].map(i => clamp(p[i], q[2 * i], q[2 * i + 1]) - p[i]);
+  if (kind === 7) { const [r, z] = cone(p[2], q); return push([p[0] - q[0], p[1] - q[1], z], r); }
+  return null;
+}
+// The same for an edge between two points, both moved alike (0x3B0F0 ..).
+function edgeOutOf({ kind, p: q }, a, b) {
+  const near = (d, e) => { const n = d.reduce((s, x) => s + x * x, 0); return n && clamp(-d.reduce((s, x, i) => s + x * e[i], 0) / n, 0, 1); };
+  const d = V.sub(b, a);
+  if (kind === 2) {
+    const [u, v, w] = AROUND[clamp(q[0] | 0, 0, 2)], e = [a[u] - q[1], a[v] - q[2]], m = [];
+    if (!d[u] && !d[v]) return null;
+    const t = near([d[u], d[v]], e);
+    m[u] = e[0] + d[u] * t; m[v] = e[1] + d[v] * t; m[w] = beyond(a[w] + d[w] * t, q[4], q[5]);
+    return push(m, q[3]);
+  }
+  if (kind === 3) { const e = V.sub(a, q); return V.len(d) ? push(V.add(e, V.mul(d, near(d, e))), q[3]) : null; }
+  if (kind === 4) {
+    const s = x => x.map((x, i) => x / q[3 + i]), e = s(V.sub(a, q)), f = s(d);
+    const m = V.len(f) ? push(V.add(e, V.mul(f, near(f, e))), 1) : null;
+    return m && m.map((x, i) => x * q[3 + i]);
+  }
+  if (kind === 7) {
+    const e = [a[0] - q[0], a[1] - q[1]];
+    if (!d[0] && !d[1]) return null;
+    const t = near([d[0], d[1]], e), [r, z] = cone(a[2] + d[2] * t, q);
+    return push([e[0] + d[0] * t, e[1] + d[1] * t, z], r);
+  }
+  return null;
+}
+// A segment from `p` kept above the ground (0x39FE0).
+function above(p, s, ground, l) {
+  if (p[1] + s[1] >= ground) return s;
+  const up = ground - p[1];
+  if (up > l) return [0, l, 0];
+  const flat = V.long(s[0] || s[2] ? [s[0], 0, s[2]] : [1, 0, 0], Math.sqrt(l * l - up * up));
+  return [flat[0], up, flat[2]];
+}
+
+// Knees, elbows, shoulders ..: the rings of vertices between two bones sit on a curve from one to the other (0x4F5B8).
+// Returns what puts them there once the bones have moved.
+function seams(model) {
+  let data = null, bones = null;
+  model.traverse(o => {
+    if (o.userData.seams) data = o.userData.seams;
+    if (!o.isSkinnedMesh) return;
+    bones ||= o.skeleton.bones;
+    // these vertices hang from their ring alone (the file blends the two bones, for viewers that cannot move the rings)
+    const { skinIndex: j, skinWeight: w } = o.geometry.attributes;
+    for (let i = 0; i < j.count; i++) if (j.getZ(i)) w.setXYZW(i, 0, 0, 1, 0);
+    w.needsUpdate = true;
+  });
+  if (!data || !bones) return () => {};
+  const m = new THREE.Matrix4(), axis = [0, 1, 2].map(() => new THREE.Vector3());
+  const off = (a, n) => V.sub(a, V.mul(n, a[0] * n[0] + a[1] * n[1] + a[2] * n[2]));
+  return () => {
+    model.updateMatrixWorld(true);
+    for (const { first, from, to, curve: c, along } of data) {
+      const e = m.copy(bones[from].matrixWorld).invert().multiply(bones[to].matrixWorld).elements;
+      const ends = [0, 2, 4].map(i => { const a = c[i], b = V.dir(e, c[i + 1]); return [a, b, V.long(V.add(a, b), 1)]; });
+      ends.push([c[6], V.at(e, c[7]), V.mul(V.add(V.at(e, c[8]), c[9]), 0.5)]);
+      along.forEach((w, i) => {
+        const t = w / 16, mix = [(1 - t) * (1 - 2 * t), t * (2 * t - 1), 4 * t * (1 - t)];
+        let [x, y, z, o] = ends.map(q => [0, 1, 2].map(k => q[0][k] * mix[0] + q[1][k] * mix[1] + q[2][k] * mix[2]));
+        z = V.long(z, 1); y = V.long(off(y, z), 1); x = V.long(off(off(x, z), y), 1);
+        const b = bones[first + i];
+        b.position.fromArray(o);
+        [x, y, z].forEach((v, k) => axis[k].fromArray(v));
+        b.quaternion.setFromRotationMatrix(m.makeBasis(...axis));
+      });
+    }
+  };
+}
+
+// The solver of a fighter's chains and cloths, or null: advance(steps) after the bones have moved, settle() after a jump.
+// shortcut: no wind and a flat floor, when the fighters stand in a stage
+function garments(model) {
+  let data = null, bones = null;
+  model.traverse(o => { if (o.userData.chains) data = o.userData; if (o.isSkinnedMesh) bones ||= o.skeleton.bones; });
+  if (!data || !bones || !(data.chains.length + data.cloths.length)) return null;
+  const world = j => bones[j].matrixWorld.elements;
+  const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+  const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), m1 = new THREE.Matrix4(), m2 = new THREE.Matrix4();
+  const node = () => ({ pos: [0, 0, 0], seg: [0, 0, 0], vel: [0, 0, 0], was: [0, 0, 0] });
+  const chains = data.chains.filter(c => c.mode).map(c => ({ ...c, state: Array.from({ length: c.nodes }, node) }));
+  const sleeves = data.cloths.filter(c => c.rings).map(c => {
+    const rest = Array.from({ length: c.rings.reduce((a, b) => a + b) }, (_, i) => bones[c.first + i].userData.rest ||= bones[c.first + i].position.toArray());
+    return { ...c, rest, state: rest.map(node) };
+  });
+  const cloths = data.cloths.filter(c => !c.rings).map(c => {
+    const count = c.cols * c.rows;
+    // the bind pose (the models are kept: read it once)
+    const rest = Array.from({ length: count }, (_, i) => bones[c.first + i].userData.rest ||= bones[c.first + i].position.toArray());
+    return { ...c, rest, hem: (c.flags & 0xc0) === 0x40, state: Array.from({ length: count }, node) };
+  });
+  const solid = (c, s) => world(s.bone === 255 ? c.joint : s.bone);
+  for (const c of [...chains, ...cloths, ...sleeves]) c.shapes = c.shapes.filter(s => s.bone === 255 || s.bone < 17);
+
+  // a segment kept out of the shapes, its length kept (0x3D7A0)
+  function collide(c, p, s, l) {
+    let tip = V.add(p, s), hit = false;
+    for (const shape of c.shapes) {
+      const e = solid(c, shape), m = outOf(shape, V.into(e, tip));
+      if (m) { tip = V.add(tip, V.dir(e, m)); hit = true; }
+    }
+    return hit ? V.long(V.sub(tip, p), l) : s;
+  }
+  // one node's step: `carry` pulls it, `stiff` takes it toward the direction of `lead`
+  function move(c, n, p, carry, lead, stiff, l) {
+    const d = V.sub(n.pos, p);
+    n.vel = V.mul(V.sub(V.add(n.vel, d), n.was), c.damping);
+    n.was = d;
+    n.vel[1] -= c.gravity / 2;
+    let by = V.add(V.add(carry, V.mul(d, c.inertia)), n.vel);
+    by = V.add(by, V.mul(V.sub(lead, n.seg), stiff));
+    const far = V.len(by);
+    if (far > c.cap) by = V.mul(by, c.cap / far);
+    return V.long(V.add(n.seg, by), l);
+  }
+
+  function chain(c) {
+    const e = world(c.joint), segs = [];
+    const start = V.at(e, c.attach);
+    let p = start, carry = V.dir(e, c.pull), lead = null;
+    for (const n of c.state) {
+      const now = carry;
+      carry = V.mul(carry, c.decay);
+      const s = above(p, collide(c, p, move(c, n, p, now, lead || carry, c.stiffness, c.seg), c.seg), 0.003, c.seg);
+      n.pos = p; n.seg = lead = s;
+      segs.push(s);
+      p = V.add(p, s);
+    }
+    // the nodes' frames, turned in the bone's space (0x3F5F0, 0x3AA20)
+    p = start;
+    segs.forEach((s, i) => {
+      const b = bones[c.first + i];
+      if (c.ends) p = V.add(p, s);
+      const d = V.undir(e, c.ends && segs[i + 1] ? V.add(s, segs[i + 1]) : s);
+      b.position.fromArray(V.into(e, p));
+      if (c.mode === 3) {
+        q1.setFromAxisAngle(Y, Math.atan2(d[0], d[2]) - Math.PI / 2);
+        q2.setFromAxisAngle(Z, Math.atan2(d[1], Math.hypot(d[0], d[2])) + Math.PI / 2);
+      } else {
+        q1.setFromAxisAngle(X, Math.atan2(d[2], d[1]) + Math.PI);
+        q2.setFromAxisAngle(Z, Math.atan2(d[0], Math.hypot(d[1], d[2])));
+      }
+      b.quaternion.multiplyQuaternions(q1, q2);
+      b.updateMatrixWorld(true);
+      if (!c.ends) p = V.add(p, s);
+    });
+  }
+
+  // a cloth around a limb: bent with the part below (`angle`) about y, and kept within a range around it (0x3CCB0)
+  function fit(f, z, angle, around, p, s) {
+    let bend = 0, m = 0;
+    if (Math.abs(z) > f.start) {
+      m = Math.min(Math.abs(z), f.end) * (f.step < 0 ? -1 : 1);
+      bend = Math.abs(z) < f.end ? angle * (Math.abs(z) - f.start) / (f.end - f.start) : angle;
+    }
+    const turn = (v, a, m) => { const c = Math.cos(a), n = Math.sin(a), z = v[2] - m; return [c * v[0] - n * z, v[1], c * z + n * v[0] + m]; };
+    p = turn(p, bend, m); s = turn(s, bend, 0);
+    const least = z + f.step;
+    z += s[2];
+    if (f.step >= 0 ? least > z : least < z) { s[2] += least - z; z = least; }
+    const [u, v] = AROUND[clamp(f.axis, 0, 2)];
+    const a = p[u] + s[u] - f.centre[0], b = p[v] + s[v] - f.centre[1], r = Math.hypot(a, b);
+    if (r) {
+      const at = around + clamp(wrap(Math.atan2(b, a) - around), -f.spread, f.spread), to = clamp(r, f.near, f.far);
+      s[u] = to * Math.cos(at) - p[u] + f.centre[0];
+      s[v] = to * Math.sin(at) - p[v] + f.centre[1];
+    }
+    return [z, turn(s, -bend, 0)];
+  }
+
+  function cloth(c) {
+    const e = world(c.joint), { cols, rows, state, fit: f } = c;
+    const base = c.anchors.map(a => V.at(e, a)), carry = c.pull.map(a => V.dir(e, a));
+    const stiff = Array(cols).fill(c.stiffness), z = c.anchors.map(a => a[2]);
+    let angle = 0;
+    if (f) {
+      const [to, from] = [f.to, f.from].map(([b, at]) => V.at(world(b), at));
+      const d = V.undir(e, V.sub(to, from));
+      angle = wrap(Math.atan2(d[0], d[2]) + (f.step < 0 ? Math.PI : 0));
+      const a = f.step < 0 ? wrap(angle + Math.PI) : angle;
+      c.anchors.forEach((p, i) => { if (a < 0 ? p[0] < 0 : p[0] > 0) stiff[i] -= Math.tan(clamp(a, -Math.PI / 3, Math.PI / 3)) * f.spring * p[0]; });
+    }
+    for (let r = 0; r < rows; r++) {
+      // (flag 2: a closed belt, open below it)
+      const belt = (c.flags & 2) && r === 0, n = belt ? cols - 1 : cols, closed = belt || c.closed;
+      const segs = [], width = c.widths[r];
+      for (let i = 0; i < n; i++) {
+        const now = carry[i], l = c.lengths[i];
+        carry[i] = V.mul(now, c.decay);
+        const s = move(c, state[i * rows + r], base[i], now, r ? state[i * rows + r - 1].seg : carry[i], stiff[i], l);
+        segs.push(above(base[i], s, 0.002 - 0.001 * r, l));
+      }
+      // neighbours no further apart than the cloth is wide (0x39DD0)
+      const hold = (a, b) => {
+        const d = V.sub(V.add(base[b], segs[b]), V.add(base[a], segs[a])), l = V.len(d);
+        if (!(c.flags & 0x10) && l <= width) return;
+        const m = V.mul(d, (l - width) / 2 / (l || 1));
+        segs[b] = V.sub(segs[b], m); segs[a] = V.add(segs[a], m);
+      };
+      if (closed) for (let i = 0; i < n; i++) hold((i + n - 1) % n, i);
+      else {
+        for (let i = 0; i < c.half; i++) hold(i, i + 1);
+        for (let i = n - 1; i > c.half; i--) hold(i, i - 1);
+      }
+      if (f) for (let i = 0; i < n; i++) {
+        const [to, s] = fit(f, z[i], angle, c.angles[i], V.into(e, base[i]), V.undir(e, segs[i]));
+        z[i] = to; segs[i] = V.dir(e, s);
+      }
+      if (!closed && c.flags & 4) for (const i of [0, n - 1]) segs[i] = collide(c, base[i], segs[i], c.lengths[n - 1]);
+      // the edges between neighbours kept out of the shapes (0x3DA20)
+      const tips = segs.map((s, i) => V.add(base[i], s));
+      for (const shape of c.shapes) {
+        const e = solid(c, shape), p = tips.map(t => V.into(e, t));
+        for (let b = closed ? 0 : 1; b < n; b++) {
+          const a = (b + n - 1) % n, m = edgeOutOf(shape, p[a], p[b]);
+          if (m) { p[a] = V.add(p[a], m); p[b] = V.add(p[b], m); const w = V.dir(e, m); tips[a] = V.add(tips[a], w); tips[b] = V.add(tips[b], w); }
+        }
+      }
+      for (let i = 0; i < cols; i++) {
+        const from = i < n ? i : 0, s = state[i * rows + r];
+        s.pos = base[from]; s.seg = V.sub(tips[from], base[from]);
+      }
+      for (let i = 0; i < cols; i++) base[i] = V.add(state[i * rows + r].pos, state[i * rows + r].seg);
+    }
+    place(c, e);
+  }
+
+  // The nodes of a cloth onto its grid (0x3F890, 0x3FA50).
+  function place(c, e) {
+    const { cols, rows, state, rest } = c;
+    const now = state.map(s => V.into(e, V.add(s.pos, s.seg)));
+    // the cloth's frame at a node: down its column and across to its neighbours
+    const frame = (m, p, i, r) => {
+      const [a, b] = c.closed ? [(i + cols - 1) % cols, (i + 1) % cols] : [Math.max(i - 1, 0), Math.min(i + 1, cols - 1)];
+      const d = V.long(V.sub(p[i * rows + r], r ? p[i * rows + r - 1] : c.anchors[i]), 1);
+      const n = V.long(V.cross(V.sub(p[b * rows + r], p[a * rows + r]), d), 1), x = V.cross(d, n);
+      return V.len(n) > 0.5 && m.set(x[0], d[0], n[0], 0, x[1], d[1], n[1], 0, x[2], d[2], n[2], 0, 0, 0, 0, 1);
+    };
+    // (vertices beside their nodes: a row turns as one, about y)
+    const xs = c.anchors.map(a => a[0]), left = xs.indexOf(Math.min(...xs)), right = xs.indexOf(Math.max(...xs));
+    for (let i = 0; i < cols; i++) for (let r = 0; r < rows; r++) {
+      const b = bones[c.first + i * rows + r];
+      b.position.fromArray(now[i * rows + r]);
+      if (c.flags & 0x80) {
+        const d = V.sub(now[right * rows + r], now[left * rows + r]);
+        b.quaternion.setFromAxisAngle(Y, c.fit ? Math.atan2(-d[2], d[0]) : 0);
+      } else if (frame(m1, now, i, r) && frame(m2, rest, i, r)) b.quaternion.setFromRotationMatrix(m1.multiply(m2.transpose()));
+      else b.quaternion.identity();
+      b.updateMatrixWorld(true);
+    }
+    if (c.hem) for (let i = 0; i < cols; i++) {
+      const a = now[i * rows + rows - 1], o = now[(i + (cols >> 1)) % cols * rows + rows - 1], b = bones[c.first + cols * rows + i];
+      b.position.fromArray(V.add(a, V.long(V.sub(o, a), 0.005)));
+      b.quaternion.copy(bones[c.first + i * rows + rows - 1].quaternion);
+      b.updateMatrixWorld(true);
+    }
+  }
+
+  // A sleeve or trouser leg: rings along the limb inside, bent where it bends (0x430F0). Each ring lies in its own plane,
+  // hangs from the one above and stays around the limb (0x418E0).
+  // shortcut: the limb pushes a ring as a whole (0x44620 lets it slide round the limb), when a sleeve folds wrongly
+  function sleeve(c) {
+    const e = world(c.joint), { limb, start } = c, back = c.steps[0] < 0 ? -1 : 1, joints = [];
+    if (limb) {
+      const p = [limb.from, limb.to, limb.then].filter(Boolean).map(([b, at]) => V.at(world(b), at));
+      for (let i = 1; i < p.length; i++) { const d = V.undir(e, V.sub(p[i], p[i - 1])); joints.push(Math.atan2(back * d[0], back * d[2])); }
+    }
+    const [a1 = 0, a2 = a1] = joints;
+    const along = (p, a, l) => [p[0] + Math.sin(a) * l * back, p[1], p[2] + Math.cos(a) * l * back];
+    const n = c.top.length;
+    let above = c.top.map(p => V.at(e, p)), z = start[2], first = c.first, k = 0;
+    c.rings.forEach((count, r) => {
+      z += c.steps[r];
+      const s = Math.abs(z);
+      let o = [start[0], start[1], z], turn = 0;
+      if (limb) {
+        const [b1, b2] = limb.bend, [t0, t1, t2, t3] = limb.turn, knee = [start[0], start[1], back * b1];
+        if (s >= b1) o = !limb.then || s < b1 + b2 ? along(knee, a1, s - b1) : along(along(knee, a1, b2), a2, s - b1 - b2);
+        turn = s < t0 ? 0 : s < t1 ? a1 * (s - t0) / (t1 - t0) : !limb.then || s < t2 ? a1 : s < t3 ? a1 + wrap(a2 - a1) * (s - t2) / (t3 - t2) : a2;
+      }
+      // the ring's plane, in the bone's space: x and y (z is dropped)
+      const sin = Math.sin(turn), cos = Math.cos(turn);
+      const to = p => { const q = V.sub(V.into(e, p), o); return [cos * q[0] - sin * q[2], q[1]]; };
+      const from = q => [o[0] + cos * q[0], o[1] + q[1], o[2] - sin * q[0]];
+      const more = count / n, nodes = c.state.slice(k, k + n), width = c.widths[r] * (more > 1 ? more - 0.5 : 1);
+      let p = nodes.map((m, i) => {
+        const d = V.sub(m.pos, V.add(above[i], m.seg));
+        m.vel = V.mul(V.sub(V.add(m.vel, d), m.was), c.damping);
+        m.was = d;
+        m.vel[1] -= c.gravity;
+        let by = V.add(V.mul(d, c.inertia), m.vel);
+        const l = V.len(by);
+        if (l > c.cap) by = V.mul(by, c.cap / l);
+        return V.add(above[i], V.long(V.add(m.seg, by), s && Math.abs(c.steps[r])));
+      });
+      // neighbours no further apart than the cloth is wide, half way round either way
+      const hold = (a, b) => { const d = V.sub(p[b], p[a]), l = V.len(d); if (l > width) p[b] = V.add(p[a], V.mul(d, width / l)); };
+      for (let i = 0; i <= n >> 1; i++) hold(i % n, (i + 1) % n);
+      for (let i = 0; i <= n >> 1; i++) hold((n - i) % n, n - 1 - i);
+      let q = p.map(to);
+      if (c.kept[r] === 0) q = q.map((v, i) => {
+        const at = Math.atan2(c.top[i][1] - c.centre[1], c.top[i][0] - c.centre[0]), x = v[0] - c.centre[0], y = v[1] - c.centre[1];
+        const a = at + clamp(wrap(Math.atan2(y, x) - at), -c.spread, c.spread), l = clamp(Math.hypot(x, y), c.near, c.far);
+        return [c.centre[0] + l * Math.cos(a), c.centre[1] + l * Math.sin(a)];
+      });
+      else {
+        // a loose ring sags as one, its points no further from its outline than the limb is thick: it cannot fold over
+        const rest = c.top.map(t => [t[0] - start[0], t[1] - start[1]]);
+        const sag = [0, 1].map(x => q.reduce((sum, v, i) => sum + v[x] - rest[i][x], 0) / n);
+        q = q.map((v, i) => {
+          const x = v[0] - rest[i][0] - sag[0], y = v[1] - rest[i][1] - sag[1], m = Math.min(1, c.near / 2 / (Math.hypot(x, y) || 1));
+          return [rest[i][0] + sag[0] + x * m, rest[i][1] + sag[1] + y * m];
+        });
+        const area = q.reduce((s, v, i) => { const w = q[(i + 1) % n]; return s + v[0] * w[1] - w[0] * v[1]; }, 0) < 0 ? -1 : 1;
+        let worst = 0, move = null;
+        q.forEach((v, i) => {
+          const w = q[(i + 1) % n], x = w[0] - v[0], y = w[1] - v[1], l = Math.hypot(x, y);
+          if (!l) return;
+          const out = [area * y / l, -area * x / l], gap = c.near - (v[0] * out[0] + v[1] * out[1]);
+          if (gap > worst) { worst = gap; move = out; }
+        });
+        if (move) q = q.map(v => [v[0] + move[0] * worst, v[1] + move[1] * worst]);
+      }
+      p = q.map(v => V.at(e, from(v)));
+      for (const shape of c.shapes) {
+        const f = solid(c, shape), t = p.map(x => V.into(f, x));
+        for (let b = 0; b < n; b++) {
+          const a = (b + n - 1) % n, m = edgeOutOf(shape, t[a], t[b]);
+          if (m) { const w = V.dir(f, m); for (const i of [a, b]) { t[i] = V.add(t[i], m); p[i] = V.add(p[i], w); } }
+        }
+      }
+      nodes.forEach((m, i) => { m.pos = p[i]; m.seg = V.sub(p[i], above[i]); });
+      above = p;
+      // (a finer ring: the points between lie on a curve through these)
+      const l = p.map(x => V.into(e, x));
+      for (let i = 0; i < count; i++) {
+        const j = Math.floor(i / more), t = i / more - j, g = m => l[(j + m + n) % n], b = bones[first + i];
+        const mix = [-t / 2 + t * t - t ** 3 / 2, 1 - 2.5 * t * t + 1.5 * t ** 3, t / 2 + 2 * t * t - 1.5 * t ** 3, (t ** 3 - t * t) / 2];
+        b.position.fromArray([0, 1, 2].map(x => mix.reduce((s, m, h) => s + m * g(h - 1)[x], 0)));
+        b.quaternion.setFromAxisAngle(Y, turn);
+      }
+      first += count; k += count;
+    });
+  }
+
+  const hips = () => { const e = world(2); return [e[12], e[13], e[14]]; };
+  let last = null;
+  const api = {
+    advance(steps) {
+      if (!steps) return;
+      model.updateMatrixWorld(true);
+      // a clip that starts over puts the fighter elsewhere: the garments go along
+      const at = hips(), by = V.sub(at, last || at);
+      if (V.len(by) > 0.25) for (const c of [...chains, ...cloths, ...sleeves]) for (const n of c.state) n.pos = V.add(n.pos, by);
+      last = at;
+      while (steps--) { chains.forEach(chain); cloths.forEach(cloth); sleeves.forEach(sleeve); }
+    },
+    settle() {
+      model.updateMatrixWorld(true);
+      last = null;
+      const hang = (n, p, s) => Object.assign(n, { pos: p, seg: s, vel: [0, 0, 0], was: [0, 0, 0] });
+      for (const c of chains) {
+        let p = V.at(world(c.joint), c.attach);
+        for (const n of c.state) { hang(n, p, [0, -c.seg, 0]); p = V.add(p, n.seg); }
+      }
+      for (const c of cloths) for (let i = 0; i < c.cols; i++) {
+        const e = world(c.joint);
+        for (let r = 0, p = V.at(e, c.anchors[i]); r < c.rows; r++) {
+          const to = V.at(e, c.rest[i * c.rows + r]);
+          hang(c.state[i * c.rows + r], p, V.sub(to, p)); p = to;
+        }
+      }
+      for (const c of sleeves) {
+        const e = world(c.joint), n = c.top.length;
+        let above = c.top.map(p => V.at(e, p)), k = 0;
+        for (const count of c.rings) {
+          const p = above.map((_, i) => V.at(e, c.rest[k + i * count / n]));
+          p.forEach((x, i) => { hang(c.state[k + i], x, V.sub(x, above[i])); });
+          above = p; k += count;
+        }
+      }
+      api.advance(60);
+    },
+  };
+  return api;
+}
+
+// ------------------------------------------------------------------ Fighters
+async function fighters(main) {
+  main.innerHTML = `
+    <aside class="side" id="flist"></aside>
+    <div class="vpwrap" id="fwrap"><div class="status" id="fstatus">Loading 3D engine...</div>
+      <div class="hud" id="fhud"></div>
+      <div class="help">Drag: orbit | Right-drag: pan | Wheel: zoom | Space: play/pause | [ ]: previous/next move | , .: step frame</div></div>
+    <aside class="side right">
+      <div class="transport"><button id="play">Pause</button><button id="prev">Prev</button><button id="next">Next</button>
+        <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option></select></div>
+      <div class="transport"><input type="range" id="scrub" min="0" max="1" step="0.001" value="0"><span class="small" id="time">0.00s</span></div>
+      <input type="search" id="afilter" placeholder="Filter moves (e.g. 120)">
+      <div class="small" id="ainfo"></div>
+      <div class="animlist" id="alist"></div>
+    </aside>`;
+  const all = assetsOf.fighters();
+  const byChar = {};
+  all.forEach(a => (byChar[a.group.split('/')[1]] ||= []).push(a));
+  Object.values(byChar).forEach(v => v.sort((a, b) => a.name.localeCompare(b.name)));
+  const chars = Object.keys(byChar).sort((a, b) => (FIGHTER[a] || a).localeCompare(FIGHTER[b] || b));
+  let charId = store.get('doa3-char', chars[0]); if (!byChar[charId]) charId = chars[0];
+  let costume = null;
+
+  await three();
+  if (current !== 'fighters') return;
+  $('#fstatus').textContent = '';
+  const vp = makeViewport($('#fwrap'));
+  const { scene, camera } = vp;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x50586a, 2.0));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(1.5, 3, 2.5); scene.add(sun);
+  const grid = new THREE.GridHelper(6, 24, 0x777777, 0x444a52); scene.add(grid);
+  const controls = new OrbitControls(camera, vp.renderer.domElement);
+  controls.target.set(0, 0.9, 0); camera.position.set(1.6, 1.3, 3.2); controls.update();
+
+  let model = null, mixer = null, action = null, clips = [], clipIdx = -1, paused = false, follow = true, pelvis = null, dress = null, bend = null, dressed = 0, owed = 0;
+  const lastPelvis = new THREE.Vector3();
+
+  const hud = $('#fhud');
+  const title = document.createElement('span'); title.className = 'tag'; hud.appendChild(title);
+  hud.appendChild(check('Follow', true, v => follow = v));
+  hud.appendChild(check('Grid', true, v => grid.visible = v));
+  hud.appendChild(check('Alpha cutout', true, v => model && setAlphaCutout(model, v)));
+  hud.appendChild(check('Wireframe', false, v => model && model.traverse(o => o.material && [].concat(o.material).forEach(m => m.wireframe = v))));
+  const dl = document.createElement('a'); dl.className = 'btn'; dl.textContent = 'Download .glb'; dl.style.fontSize = '12px'; hud.appendChild(dl);
+
+  function renderList() {
+    $('#flist').innerHTML = '<h3>Fighters</h3>' + chars.map(c => `<a data-c="${c}" class="${c === charId ? 'on' : ''}">${esc(FIGHTER[c] || c)} <small>${byChar[c].length}</small></a>`).join('') +
+      `<h3>Costumes</h3><div class="chips">${byChar[charId].map(a => `<button data-n="${esc(a.name)}" class="${costume && a.name === costume.name ? 'on' : ''}">${esc(a.name.slice(3))}</button>`).join('')}</div>`;
+  }
+  $('#flist').onclick = e => {
+    const a = e.target.closest('a[data-c]'); const b = e.target.closest('button[data-n]');
+    if (a) { charId = a.dataset.c; store.set('doa3-char', charId); loadCostume(byChar[charId][0]); }
+    if (b) loadCostume(byChar[charId].find(x => x.name === b.dataset.n));
+  };
+
+  function renderAnims() {
+    const q = $('#afilter').value.trim().toLowerCase();
+    $('#alist').innerHTML = `<div data-i="-1" class="${clipIdx < 0 ? 'on' : ''}"><span>Bind pose</span></div>` +
+      clips.map((c, i) => (!q || c.name.toLowerCase().includes(q)) ? `<div data-i="${i}" class="${i === clipIdx ? 'on' : ''}"><span>${esc(c.name)}</span><small>${c.duration.toFixed(2)}s</small></div>` : '').join('');
+    const on = $('#alist .on'); if (on) on.scrollIntoView({ block: 'nearest' });
+  }
+  $('#afilter').oninput = renderAnims;
+  $('#alist').onclick = e => { const d = e.target.closest('div[data-i]'); if (d) playClip(+d.dataset.i); };
+
+  function playClip(i) {
+    clipIdx = Math.max(-1, Math.min(clips.length - 1, i));
+    if (!mixer) return;
+    mixer.stopAllAction(); action = null;
+    if (clipIdx >= 0) {
+      action = mixer.clipAction(clips[clipIdx]); action.setLoop(THREE.LoopRepeat); action.play();
+      $('#scrub').max = clips[clipIdx].duration;
+    } else { model.traverse(o => o.isSkinnedMesh && o.skeleton.pose()); }
+    paused = false; $('#play').textContent = 'Pause';
+    mixer.update(0); dressed = 0; owed = 0; if (dress) dress.settle();
+    if (pelvis) pelvis.getWorldPosition(lastPelvis);
+    renderAnims();
+  }
+
+  async function loadCostume(asset) {
+    costume = asset; renderList();
+    $('#fstatus').textContent = `Loading ${asset.name}...`;
+    title.textContent = `${FIGHTER[charId] || charId} | ${asset.name} | ${asset.meta.triangles} tris | ${asset.meta.height} m`;
+    dl.href = asset.files[0]; dl.download = '';
+    // a fighter's moves are in its first costume's file; all its costumes share the skeleton
+    const animAsset = byChar[charId].find(a => a.meta.animations > 0);
+    let g, ga;
+    try { [g, ga] = await Promise.all([loadGltf(asset.files[0]), animAsset ? loadGltf(animAsset.files[0]) : null]); }
+    catch (e) { $('#fstatus').textContent = 'Failed to load: ' + e.message; return; }
+    if (costume !== asset || current !== 'fighters') return;
+    if (model) { scene.remove(model); }
+    const prevName = clipIdx >= 0 && clips[clipIdx] ? clips[clipIdx].name : null;
+    model = g.scene; scene.add(model);
+    model.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+    pelvis = model.getObjectByName('pelvis');
+    mixer = new THREE.AnimationMixer(model); mixer.timeScale = +$('#speed').value;
+    dress = garments(model); bend = seams(model);
+    clips = ga ? ga.animations : [];
+    $('#ainfo').textContent = clips.length ? `${clips.length} moves` : 'No moves found for this fighter.';
+    $('#fstatus').textContent = '';
+    const keep = prevName ? clips.findIndex(c => c.name === prevName) : -1;
+    playClip(keep >= 0 ? keep : (clips.length ? 0 : -1));
+  }
+
+  $('#play').onclick = () => { paused = !paused; $('#play').textContent = paused ? 'Play' : 'Pause'; };
+  $('#prev').onclick = () => playClip(clipIdx - 1);
+  $('#next').onclick = () => playClip(clipIdx + 1);
+  $('#speed').onchange = () => mixer && (mixer.timeScale = +$('#speed').value);
+  $('#scrub').oninput = () => { if (action) { paused = true; $('#play').textContent = 'Play'; action.time = +$('#scrub').value; mixer.update(0); } };
+  const onKey = e => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    if (e.code === 'Space') { e.preventDefault(); $('#play').click(); }
+    else if (e.key === '[') playClip(clipIdx - 1);
+    else if (e.key === ']') playClip(clipIdx + 1);
+    else if ((e.key === ',' || e.key === '.') && action) { paused = true; $('#play').textContent = 'Play'; action.time = Math.max(0, action.time + (e.key === '.' ? 1 : -1) / 30); mixer.update(0); }
+  };
+  document.addEventListener('keydown', onKey);
+
+  const tmp = new THREE.Vector3();
+  vp.ticks.add(dt => {
+    if (mixer) mixer.update(paused ? 0 : dt * 1);
+    if (dress) {
+      // hair and clothes follow the clip's time; after a jump on the time line they start anew
+      const t = action ? action.time : 0, moved = paused ? Math.abs(t - dressed) : dt * mixer.timeScale;
+      dressed = t;
+      if (moved > 0.2) dress.settle();
+      else { owed += moved * 60; const n = Math.floor(owed + 1e-6); owed = Math.max(0, owed - n); dress.advance(n); }
+    }
+    if (bend) bend();
+    if (action) { $('#scrub').value = action.time; $('#time').textContent = action.time.toFixed(2) + 's'; }
+    if (follow && pelvis) {
+      pelvis.getWorldPosition(tmp);
+      const d = tmp.clone().sub(lastPelvis); d.y = 0;
+      camera.position.add(d); controls.target.add(d); lastPelvis.copy(tmp);
+      grid.position.x = Math.round(tmp.x); grid.position.z = Math.round(tmp.z);
+    }
+    controls.update();
+  });
+
+  renderList();
+  loadCostume(byChar[charId][0]);
+  cleanup = () => { document.removeEventListener('keydown', onKey); vp.dispose(); };
+}
+
+// ------------------------------------------------------------------ Levels (free fly)
+async function levels(main) {
+  main.innerHTML = `
+    <aside class="side" id="llist"></aside>
+    <div class="vpwrap" id="lwrap"><div class="status" id="lstatus">Loading 3D engine...</div>
+      <div class="hud" id="lhud"></div>
+      <div class="help" id="lhelp"></div></div>`;
+  const stages = assetsOf.levels().sort((a, b) => a.name.localeCompare(b.name));
+  let cur = store.get('doa3-stage', stages[0].name);
+  if (!stages.some(s => s.name === cur)) cur = stages[0].name;
+  const stageLabel = s => (s.meta.title || 'Stage') + ' ' + s.name;
+  $('#llist').innerHTML = '<h3>Levels</h3>' + stages.map(s => `<a data-n="${esc(s.name)}" title="${esc(s.name)}"><span>${esc(s.meta.title || s.name)}</span> <small>${s.name}</small></a>`).join('');
+
+  await three();
+  if (current !== 'levels') return;
+  $('#lstatus').textContent = '';
+  const vp = makeViewport($('#lwrap'), { logDepth: true });
+  const { scene, camera, el } = vp;
+  camera.near = 0.05; camera.far = 100000; camera.updateProjectionMatrix();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x404858, 1.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(30, 60, 20); scene.add(sun);
+  const orbit = new OrbitControls(camera, vp.renderer.domElement);
+  orbit.enableDamping = true;
+
+  let level = null, loose = null, mixer = null, playing = true, clock = 0, fades = [], scrolls = [], flips = [], faces = [], copies = [], showLoose = false, mode = 'orbit', speed = +store.get('doa3-flyspeed', 6), yaw = 0, pitch = 0, home = null;
+  const keys = new Set();
+  const hud = $('#lhud');
+  const title = document.createElement('span'); title.className = 'tag'; hud.appendChild(title);
+  const modeBtn = document.createElement('button'); modeBtn.style.fontSize = '12px'; hud.appendChild(modeBtn);
+  const resetBtn = document.createElement('button'); resetBtn.style.fontSize = '12px'; resetBtn.textContent = 'Reset view (R)'; hud.appendChild(resetBtn);
+  const pos = document.createElement('span'); pos.className = 'tag'; hud.appendChild(pos);
+  const playBtn = document.createElement('button'); playBtn.style.fontSize = '12px'; hud.appendChild(playBtn);
+  playBtn.onclick = () => { playing = !playing; playBtn.textContent = playing ? 'Pause' : 'Play'; };
+  playBtn.textContent = 'Pause';
+  hud.appendChild(check('Baked lighting only', true, v => level && applyLighting(level, v)));
+  hud.appendChild(check('Loose props', false, v => { showLoose = v; if (loose) loose.visible = v; }));
+  hud.appendChild(check('Wireframe', false, v => level && level.traverse(o => o.material && [].concat(o.material).forEach(m => m.wireframe = v))));
+  const dl = document.createElement('a'); dl.className = 'btn'; dl.textContent = 'Download .glb'; dl.style.fontSize = '12px'; hud.appendChild(dl);
+
+  // the soundtrack: the game picks a fighter's theme, not one of the stage, so any can go with any
+  const tracks = assetsOf.music(), audio = new Audio();
+  if (tracks.length) {
+    const pick = document.createElement('select'); pick.setAttribute('aria-label', 'Soundtrack'); pick.style.fontSize = '12px';
+    pick.innerHTML = tracks.map(t => `<option value="${esc(t.files[0])}">${esc(musicName(t))}</option>`).join('');
+    const last = store.get('doa3-track', '');
+    if (tracks.some(t => t.files[0] === last)) pick.value = last;
+    audio.controls = audio.loop = true; audio.preload = 'none'; audio.src = pick.value; audio.style.height = '28px';
+    pick.onchange = () => { store.set('doa3-track', pick.value); audio.src = pick.value; audio.play().catch(e => showError('Could not play the track: ' + e.message, e)); };
+    hud.append(pick, audio);
+  }
+
+  // What the stage's own code does each frame, recorded: movement (the file's animations), opacity (nodes' `alpha`),
+  // pictures that take turns (nodes' `pictures`: by the picture they stand for), moving textures (materials' `scroll`) and
+  // sprites that face the camera (nodes' `face`: with its tilt or only its turn) or hang in front of it (`ahead`).
+  async function liven(g) {
+    mixer = new THREE.AnimationMixer(level);
+    g.animations.forEach(a => mixer.clipAction(a).play());
+    flips.forEach(([, maps]) => maps.forEach(t => t.dispose?.()));
+    clock = 0; fades = []; scrolls = []; flips = []; faces = []; copies = [];
+    const moved = new Set(), wanted = new Map();
+    const things = [];
+    level.traverse(o => {
+      if (o.isPoints) { o.material.size = o.material.name === 'flakes' ? 0.03 : 0.05; o.material.sizeAttenuation = true; o.frustumCulled = false; }
+      if (o.isMesh || o.isPoints) things.push(o);
+      if (o.userData.face) { o.matrixAutoUpdate = false; faces.push([o, o.userData.face === 'all']); }
+    });
+    for (const o of things) {
+      const { alpha, pictures, rate = 1 } = o.userData.rate ? o.userData : o.parent.userData, m = o.material;
+      if (m.userData.scroll && m.map && !moved.has(m)) { m.map = m.map.clone(); moved.add(m); scrolls.push([m.map, m.userData.scroll]); }
+      const own = m.map && g.parser.associations.get(m.map)?.textures, turns = pictures?.[own];
+      if (!alpha && !turns) continue;
+      o.material = m.clone();
+      if (alpha) { o.material.transparent = true; o.material.depthWrite = false; fades.push([o, alpha, rate]); }
+      if (turns) {
+        turns.forEach(t => { if (!wanted.has(t)) wanted.set(t, g.parser.getDependency('texture', t).then(x => { x.colorSpace = THREE.SRGBColorSpace; x.flipY = false; return x; })); });
+        flips.push([o, turns, rate]);
+      }
+    }
+    const got = new Map(await Promise.all([...wanted].map(async ([t, p]) => [t, await p])));
+    if (g.scene !== level) return;
+    flips.forEach(f => { f[1] = f[1].map(t => got.get(t)); });
+    animate(0);
+  }
+  function face() {
+    if (!faces.length) return;
+    const turn = new THREE.Quaternion().setFromAxisAngle(camera.up, new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ').y), q = new THREE.Quaternion();
+    for (const [o, tilt] of faces) {
+      if (o.userData.ahead !== undefined) camera.getWorldDirection(o.position).multiplyScalar(o.userData.ahead).add(camera.position);
+      o.matrix.compose(o.position, q.multiplyQuaternions(tilt ? camera.quaternion : turn, o.quaternion), o.scale);
+      o.matrixWorldNeedsUpdate = true;
+    }
+  }
+  // Draws the copies of a mesh in one go: the meshes themselves stay in the tree, unseen, to be moved.
+  function gather() {
+    const same = new Map();
+    level.traverse(o => {
+      if (!o.isMesh || o.isInstancedMesh || o.matrixWorld.determinant() < 0) return;
+      const { alpha, pictures, face } = o.userData.rate ? o.userData : o.parent.userData;
+      if (alpha || pictures || face) return;
+      const key = o.geometry.uuid + o.material.uuid;
+      if (!same.has(key)) same.set(key, []);
+      same.get(key).push(o);
+    });
+    copies = [...same.values()].filter(all => all.length > 3).map(all => {
+      const { geometry, material, userData: { std, basic } } = all[0], many = new THREE.InstancedMesh(geometry, material, all.length);
+      many.userData = { std, basic }; many.frustumCulled = false;
+      all.forEach(o => { o.visible = false; });
+      level.add(many);
+      return [many, all];
+    });
+  }
+  function follow() {
+    if (!copies.length) return;
+    level.updateMatrixWorld();
+    for (const [many, all] of copies) { all.forEach((o, i) => many.setMatrixAt(i, o.matrixWorld)); many.instanceMatrix.needsUpdate = true; }
+  }
+  function animate(dt) {
+    clock += dt;
+    mixer.update(dt);
+    const at = (list, rate) => list[Math.floor(clock * rate) % list.length];
+    for (const [o, a, rate] of fades) { const v = at(a, rate); o.material.opacity = v; o.visible = v > 0; }
+    for (const [o, maps, rate] of flips) if (maps[0].isTexture) o.material.map = at(maps, rate);
+    for (const [map, [u, v]] of scrolls) map.offset.set(u * clock % 1, v * clock % 1);
+  }
+
+  function applyLighting(root, baked) {
+    // pre-lit stage geometry (vertex colours) looks right unlit; lit geometry keeps PBR shading
+    root.traverse(o => {
+      if (!o.isMesh || !o.geometry.attributes.color) return;
+      o.userData.std ||= o.material;
+      if (baked) {
+        const s = o.userData.std;
+        o.userData.basic = s.basic ||= new THREE.MeshBasicMaterial({ map: s.map, vertexColors: true, transparent: s.transparent, alphaTest: s.alphaTest, side: s.side, depthWrite: s.depthWrite });
+        o.material = o.userData.basic;
+      } else o.material = o.userData.std;
+    });
+  }
+
+  // Frame the fighting area: robust bounds of the geometry near the origin (ignores sky domes and
+  // far scenery), then look at it from a raised 3/4 angle.
+  // Levels where the view worked out is a poor one (no floor under the origin, or too far from it): [eye, target].
+  const VIEWS = { bos: [[4, 3, 9], [0, 1.2, 0]], oct: [[3, 2.2, 6], [-4, 2, -8]], hon: [[10, 5, 8], [-9, 2, -7]], hn3: [[16, -54, 16], [-8, -61, -6]] };
+  function overview(root) {
+    const xs = [], ys = [], zs = [], v = new THREE.Vector3();
+    root.updateMatrixWorld(true);
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      const p = o.geometry.attributes.position, step = Math.max(1, Math.floor(p.count / 4000));
+      for (let i = 0; i < p.count; i += step) {
+        v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
+        if (Math.abs(v.x) < 60 && Math.abs(v.z) < 60) { xs.push(v.x); ys.push(v.y); zs.push(v.z); }
+      }
+    });
+    const q = (a, f) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(f * s.length))]; };
+    const cx = (q(xs, 0.05) + q(xs, 0.95)) / 2, cz = (q(zs, 0.05) + q(zs, 0.95)) / 2;
+    const floor = q(ys, 0.25);
+    const span = Math.max(8, Math.min(60, Math.max(q(xs, 0.95) - q(xs, 0.05), q(zs, 0.95) - q(zs, 0.05))));
+    let target = new THREE.Vector3(cx, floor + 1, cz);
+    // Fighters start around the origin: aim at the floor right below it when there is one.
+    // (A ray from below would hit nothing; cast down from just above the usual floor heights.)
+    for (const y0 of [2, 6, 15]) {
+      const meshesO = []; root.traverse(o => { if (o.isMesh) meshesO.push(o); });
+      const r0 = new THREE.Raycaster(new THREE.Vector3(0, y0, 0), new THREE.Vector3(0, -1, 0), 0, y0 + 20);
+      const h = r0.intersectObjects(meshesO, false);
+      if (h.length) { target = new THREE.Vector3(0, h[0].point.y + 1, 0); break; }
+    }
+    // Indoor stages: stay below the ceiling and in front of walls (raycast against the level).
+    const meshes = []; root.traverse(o => { if (o.isMesh) meshes.push(o); });
+    const ray = new THREE.Raycaster();
+    const firstHit = (from, dir, max) => {
+      ray.set(from, dir); ray.near = 0.05; ray.far = max;
+      const h = ray.intersectObjects(meshes, false); return h.length ? h[0].distance : Infinity;
+    };
+    let height = span * 0.45;
+    // A real ceiling covers the arena; a tree or lamp above the centre does not. Cast a 3x3 grid
+    // of upward rays and only treat the stage as indoors when most of them hit.
+    const ups = [];
+    for (const dx of [-1, 0, 1]) for (const dz of [-1, 0, 1]) {
+      const off = Math.min(span * 0.25, 3); // stay inside the room around the fighters
+      ups.push(firstHit(target.clone().add(new THREE.Vector3(dx * off, 0, dz * off)), new THREE.Vector3(0, 1, 0), height * 1.5));
+    }
+    const hits = ups.filter(d => d < Infinity).sort((a, b) => a - b);
+    if (hits.length >= 6) height = Math.max(1.2, hits[Math.floor(hits.length / 2)] * 0.6);
+    // Score candidate views (8 directions x 3 heights): cast a grid of rays through each view and
+    // reward geometry seen at a useful distance, penalise surfaces right in front of the lens and
+    // empty background. Keeps the camera out of walls, props and voids on every stage layout.
+    const want = span * 0.83;
+    const scoreView = (eye, tgt) => {
+      const fwd = tgt.clone().sub(eye).normalize();
+      const dT = eye.distanceTo(tgt);
+      const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+      const upv = new THREE.Vector3().crossVectors(right, fwd);
+      let sc = 0;
+      for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) {
+        const d = fwd.clone().addScaledVector(right, i * 0.22).addScaledVector(upv, j * 0.18).normalize();
+        const h = firstHit(eye, d, span * 4);
+        // a ray stopped well short of the arena means something is in the way; a hit only counts
+        // when it lands at fighting height (roof tops and upper structures are not the arena)
+        if (h < 0.55 * dT) sc -= 2;
+        else if (h < Infinity) { const y = eye.y + d.y * h; sc += y < tgt.y + 4 ? 1 : -0.5; }
+        else sc -= 0.5;
+      }
+      return sc;
+    };
+    const search = (tgt) => {
+      let bst = null;
+      // relative heights plus standing-height views (target is already 1 m above the floor)
+      for (const lift of [height, height * 1.8, height * 0.5, 0.7, 1.6]) {
+        const lifted = tgt.clone().add(new THREE.Vector3(0, Math.max(0.6, lift), 0));
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2 + 0.44;
+          const dir = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+          const clear = firstHit(lifted, dir, want);
+          const back = clear < Infinity ? Math.max(1.5, Math.min(want, clear * 0.85)) : want;
+          const eye = lifted.clone().addScaledVector(dir, back);
+          // steep top-down views hide the room: penalise looking down more than ~50 degrees
+          const steep = (eye.y - tgt.y) / Math.max(0.1, Math.hypot(eye.x - tgt.x, eye.z - tgt.z));
+          const sc = scoreView(eye, tgt) + back / want - (steep > 1.2 ? 3 : 0); // prefer the fuller distance on ties
+          if (!bst || sc > bst.sc) bst = { sc, eye, target: tgt };
+        }
+      }
+      return bst;
+    };
+    let best = search(target);
+    // No good viewpoint at the centre (e.g. the origin is inside a corridor): try other floor points
+    // around it before giving up on an interior view.
+    if (best.sc < 4) {
+      for (const gx of [-1, 0, 1]) for (const gz of [-1, 0, 1]) {
+        if (!gx && !gz) continue;
+        const probe = new THREE.Vector3(target.x + gx * span * 0.35, target.y + 3, target.z + gz * span * 0.35);
+        const down = firstHit(probe, new THREE.Vector3(0, -1, 0), 10);
+        if (down === Infinity) continue;
+        const cand = search(new THREE.Vector3(probe.x, probe.y - down + 1, probe.z));
+        if (cand.sc > best.sc) best = cand;
+      }
+      target = best.target;
+    }
+    const eye = best.eye;
+    return { target, eye, span };
+  }
+
+  function setMode(m) {
+    mode = m;
+    orbit.enabled = m === 'orbit';
+    if (m === 'fly') {
+      // start flying from the current view
+      const d = new THREE.Vector3(); camera.getWorldDirection(d);
+      yaw = Math.atan2(-d.x, -d.z); pitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
+    } else {
+      const d = new THREE.Vector3(); camera.getWorldDirection(d);
+      orbit.target.copy(camera.position).addScaledVector(d, home ? home.span * 0.5 : 10);
+    }
+    modeBtn.textContent = m === 'orbit' ? 'Mode: Orbit (F to fly)' : 'Mode: Fly (F for orbit)';
+    $('#lhelp').textContent = m === 'orbit'
+      ? 'Drag: rotate | Right-drag: pan | Wheel: zoom | F: switch to fly | R: reset view'
+      : 'W A S D: move | Q E: down/up | Drag: look | Shift: fast | Wheel: speed | F: orbit | R: reset';
+  }
+  function reset() {
+    if (!home) return;
+    camera.position.copy(home.eye); orbit.target.copy(home.target); camera.lookAt(home.target); orbit.update();
+    speed = Math.max(2, home.span / 6);
+    if (mode === 'fly') setMode('fly');
+  }
+  modeBtn.onclick = () => setMode(mode === 'orbit' ? 'fly' : 'orbit');
+  resetBtn.onclick = reset;
+  const fitBtn = document.createElement('button'); fitBtn.style.fontSize = '12px'; fitBtn.textContent = 'Whole stage'; hud.insertBefore(fitBtn, pos);
+  fitBtn.onclick = () => {
+    if (!level) return;
+    // frame everything except a huge sky dome: robust bounds over all geometry
+    const b = new THREE.Box3().setFromObject(level), c = b.getCenter(new THREE.Vector3()), r = Math.min(b.getSize(new THREE.Vector3()).length() / 2, 400);
+    setMode('orbit'); orbit.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(r * 0.5, r * 0.6, r)); orbit.update();
+  };
+
+  async function load(name) {
+    cur = name; store.set('doa3-stage', name);
+    history.replaceState(null, '', '#levels/' + name);
+    document.querySelectorAll('#llist a').forEach(a => a.classList.toggle('on', a.dataset.n === name));
+    const s = stages.find(x => x.name === name);
+    $('#lstatus').textContent = `Loading ${name}...`;
+    title.textContent = `${stageLabel(s)} | ${s.meta.triangles} tris`;
+    dl.href = s.files[0]; dl.download = '';
+    let g;
+    try { g = await new GLTFLoader().loadAsync(s.files[0], e => { if (e.total) $('#lstatus').textContent = `Loading ${name}... ${Math.round(100 * e.loaded / e.total)}%`; }); }
+    catch (e) { $('#lstatus').textContent = 'Failed to load: ' + e.message; showError('Could not load ' + name + ': ' + e.message, e); return; }
+    if (cur !== name || current !== 'levels') { disposeTree(g.scene); return; }
+    if (level) { scene.remove(level); disposeTree(level); }
+    if (loose) { scene.remove(loose); disposeTree(loose); }
+    level = g.scene; scene.add(level);
+    // the file's second scene: things the game's own code places, here where they were modelled (the origin)
+    loose = g.scenes[1] || null;
+    if (loose) { loose.visible = showLoose; scene.add(loose); }
+    level.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+    await liven(g);
+    if (g.scene !== level) return;
+    $('#lstatus').textContent = '';
+    try { applyLighting(level, true); } catch (e) { showError('stage lighting setup failed: ' + e.message, e); }
+    try { const v = VIEWS[name]?.map(p => new THREE.Vector3(...p)); home = v ? { eye: v[0], target: v[1], span: 30 } : overview(level); }
+    catch (e) {
+      // keep the stage visible with a simple camera even if automatic framing fails
+      showError('automatic camera framing failed: ' + e.message, e);
+      const b = new THREE.Box3().setFromObject(level), c = b.getCenter(new THREE.Vector3()), r = Math.min(b.getSize(new THREE.Vector3()).length() / 2, 60) || 10;
+      home = { target: c, eye: c.clone().add(new THREE.Vector3(r * 0.5, r * 0.6, r)), span: r };
+    }
+    gather();
+    reset();
+  }
+  $('#llist').onclick = e => { const a = e.target.closest('a[data-n]'); if (a) load(a.dataset.n); };
+
+  // fly look (drag) - orbit mode uses OrbitControls on the same canvas
+  let drag = null;
+  el.addEventListener('pointerdown', e => { el.focus(); if (mode === 'fly') { drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); } });
+  el.addEventListener('pointermove', e => {
+    if (!drag) return;
+    yaw -= (e.clientX - drag.x) * 0.004; pitch -= (e.clientY - drag.y) * 0.004;
+    pitch = Math.max(-1.55, Math.min(1.55, pitch)); drag = { x: e.clientX, y: e.clientY };
+  });
+  el.addEventListener('pointerup', () => drag = null);
+  el.addEventListener('wheel', e => {
+    if (mode !== 'fly') return;
+    e.preventDefault(); speed = Math.max(0.5, Math.min(2000, speed * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); store.set('doa3-flyspeed', speed);
+  }, { passive: false });
+  // keys work without clicking the canvas first (ignored while typing in a field)
+  const typing = e => ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName);
+  const kd = e => {
+    if (typing(e)) return;
+    if (e.code === 'KeyR') reset();
+    else if (e.code === 'KeyF') setMode(mode === 'orbit' ? 'fly' : 'orbit');
+    else if (mode === 'orbit' && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'].includes(e.code)) setMode('fly');
+    keys.add(e.code);
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  };
+  const ku = e => keys.delete(e.code);
+  const blur = () => keys.clear();
+  window.addEventListener('keydown', kd); window.addEventListener('keyup', ku); window.addEventListener('blur', blur);
+
+  const fwd = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  vp.ticks.add(dt => {
+    if (mixer && playing) animate(dt);
+    if (mode === 'orbit') orbit.update();
+    else {
+      camera.rotation.order = 'YXZ'; camera.rotation.set(pitch, yaw, 0);
+      camera.getWorldDirection(fwd); right.crossVectors(fwd, up).normalize();
+      const v = speed * dt * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 4 : 1);
+      if (keys.has('KeyW') || keys.has('ArrowUp')) camera.position.addScaledVector(fwd, v);
+      if (keys.has('KeyS') || keys.has('ArrowDown')) camera.position.addScaledVector(fwd, -v);
+      if (keys.has('KeyD') || keys.has('ArrowRight')) camera.position.addScaledVector(right, v);
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) camera.position.addScaledVector(right, -v);
+      if (keys.has('KeyE') || keys.has('Space')) camera.position.y += v;
+      if (keys.has('KeyQ') || keys.has('KeyC')) camera.position.y -= v;
+    }
+    face(); follow();
+    const p = camera.position;
+    pos.textContent = `x ${p.x.toFixed(1)}  y ${p.y.toFixed(1)}  z ${p.z.toFixed(1)}` + (mode === 'fly' ? ` | speed ${speed.toFixed(1)}` : '');
+  });
+
+  setMode('orbit');
+  load(cur);
+  cleanup = () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', blur); audio.pause(); orbit.dispose(); vp.dispose(); };
+}
+
+// ------------------------------------------------------------------ 2D / media browsers
+function browse(main, tab) {
+  main.innerHTML = `<aside class="side" id="groups"></aside><section id="content"></section>`;
+  const items = assetsOf[tab]();
+  const topGroup = a => a.group.split('/').slice(0, 2).join('/');
+  let group = null, query = '';
+  function render() {
+    const groups = {};
+    items.forEach(a => { const g = topGroup(a); groups[g] = (groups[g] || 0) + 1; });
+    $('#groups').innerHTML = `<input type="search" id="q" placeholder="Filter by name" value="${esc(query)}" style="width:100%;margin-bottom:6px">` +
+      `<a data-g="" class="${group === null ? 'on' : ''}">All <small>${items.length}</small></a>` +
+      Object.keys(groups).sort().map(g => `<a data-g="${esc(g)}" class="${g === group ? 'on' : ''}" title="${esc(g)}">${esc(g)} <small>${groups[g]}</small></a>`).join('');
+    const qi = $('#q'); qi.oninput = () => { query = qi.value; renderContent(); };
+    renderContent();
+  }
+  $('#groups').onclick = e => { const a = e.target.closest('a'); if (a) { group = a.dataset.g || null; render(); } };
+  function renderContent() {
+    const q = query.toLowerCase();
+    const shown = items.filter(a => (group === null || topGroup(a) === group) && (!q || (a.name + ' ' + a.group).toLowerCase().includes(q)));
+    const c = $('#content');
+    if (!shown.length) { c.innerHTML = '<div class="empty">Nothing here.</div>'; return; }
+    const LIMIT = 600, list = shown.slice(0, LIMIT);
+    const more = shown.length > LIMIT ? `<p class="small">Showing ${LIMIT} of ${shown.length}. Use the filter or groups to narrow down.</p>` : '';
+    if (tab === 'music' || tab === 'sound') {
+      c.innerHTML = more + '<div class="list">' + list.map(a => {
+        return `<div class="row"><b title="${esc(a.group)}">${esc(tab === 'music' ? musicName(a) : a.name)}</b><span>${a.meta.seconds < 10 ? a.meta.seconds.toFixed(1) + ' s' : fmtDur(a.meta.seconds)}</span>
+          <audio controls preload="none" src="${esc(a.files[0])}"></audio><a href="${esc(a.files[0])}" download>ogg</a></div>`;
+      }).join('') + '</div>';
+      c.querySelectorAll('audio').forEach(el => el.addEventListener('play', () => c.querySelectorAll('audio').forEach(o => o !== el && o.pause())));
+      return;
+    }
+    c.innerHTML = more + '<div class="grid">' + list.map((a, i) => {
+      const thumb = a.meta.thumb || (tab === 'images' ? a.files[0] : null);
+      const sub = tab === 'images' ? `${a.meta.w} x ${a.meta.h}` : tab === 'video' ? 'MP4' : `${a.meta.triangles ?? ''} tris`;
+      return `<div class="card" data-i="${i}"><div class="thumb">${thumb ? `<img loading="lazy" src="${esc(thumb)}" alt="">` : `<span class="small">${esc(tab)}</span>`}</div>
+        <div class="meta"><b title="${esc(a.name)}">${esc(a.name)}</b><span>${esc(sub)}</span></div></div>`;
+    }).join('') + '</div>';
+    c.querySelector('.grid').onclick = e => { const card = e.target.closest('.card'); if (card) openModal(list[+card.dataset.i]); };
+  }
+  render();
+}
+
+// ------------------------------------------------------------------ modal (images, video)
+function closeModal() { $('#modal').classList.remove('open'); $('#mbody').innerHTML = ''; }
+$('#mclose').onclick = closeModal;
+$('#modal').onclick = e => { if (e.target.id === 'modal') closeModal(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+function openModal(a) {
+  $('#mtitle').textContent = `${a.name} | ${a.group}`;
+  const body = $('#mbody');
+  $('#modal').classList.add('open');
+  if (a.kind === 'image') body.innerHTML = `<img class="full" src="${esc(a.files[0])}"><a class="btn" href="${esc(a.files[0])}" download>Download PNG</a>`;
+  else if (a.kind === 'video') body.innerHTML = `<video controls autoplay src="${esc(a.files[0])}"></video>`;
+}
+
+boot();
+</script>
+</body>
+</html>
