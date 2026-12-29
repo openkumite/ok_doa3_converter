@@ -4,19 +4,24 @@
 //! manifest.json             {"pack": "doa3", "format": FORMAT, "source", "skipped",
 //!                           "common": {"motions", "reactions", "moves"},
 //!                           "fighters": [{"id", "name", "voice", "motions", "skeleton", "costumes", "stance",
-//!                             and the fight data of fight.rs}..],
+//!                             "profile": [ten texts, or none], and the fight data of fight.rs}..],
 //!                           "arenas": [{"id", "name", "file", "floor": {"file", "min": [x, z], "step",
-//!                             "depth", "base", "walls": [x, z, x, z, kind].., "start": [x, z], "high", "turn"}}..], "pictures": [{"name", "file"}],
+//!                             "depth", "base", "walls": [x, z, x, z, kind].., "start": [x, z], "high", "turn"},
+//!                             "light": {"ambient", "lights": [[toward, colour]..],
+//!                               "fog": [colour, [from, to]] or null},
+//!                             "falls": {"to": [id].., "damage"} or null}..],
+//!                           "pictures": [{"name", "file"}],
 //!                           "music": [{"name", "file", "loop" ([from, to] in seconds, or null)}]}
 //! assets/doa3/fighters/ID.glb   a costume, without motions
 //! assets/doa3/motions/NAME.mot  as on the disc
 //! assets/doa3/arenas/ID.glb, ID.floor (heights, u16: see `stage::Floor`)
 //! assets/doa3/pictures/NAME.png
-//! assets/doa3/sounds/BANK_NNN.flac, assets/doa3/music/NNN.flac
+//! assets/doa3/sounds/BANK_NNN.flac, line_NNN.flac (the announcer)
+//! assets/doa3/music/NNN.flac    up to where its loop goes back
 //! ```
 
 use crate::convert::{self, FIGHTERS, Game, STAGES, stem};
-use crate::disc::{Entry, u16le, u32le};
+use crate::disc::{Entry, Xbe, u16le, u32le};
 use crate::{character, fight, xpr};
 use anyhow::{Context, Result, anyhow, ensure};
 use ok_converter_common::io::{Ctx, DiscFile, Sub, Vfs};
@@ -25,7 +30,7 @@ use serde_json::json;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 3;
 pub const KIND: &str = "doa3";
 /// What a conversion can leave out (`skip`).
 pub const OPTIONAL: [&str; 1] = ["music"];
@@ -52,12 +57,79 @@ const NAMES: [(&str, &str); 18] = [
     ("aya", "Ayane"),
     ("bni", "Genra"),
 ];
-/// Pictures: name, file, which of its textures.
-const PICTURES: [(&str, &str, usize); 3] = [
-    ("faces0", "dat/sprite/select/cmn/chr_sel", 0),
-    ("faces1", "dat/sprite/select/cmn/chr_sel", 1),
-    ("faces2", "dat/sprite/select/cmn/chr_sel", 2),
+/// The menus' and the fight's pictures: what `pictures` names them (and a number behind it), under `dat/sprite`.
+const PICTURES: [(&str, &str); 7] = [
+    ("base", "base"),
+    ("demo", "demo"),
+    ("cmn", "select/cmn"),
+    ("mod", "select/cmn/mod_sel"),
+    ("chr", "select/cmn/chr_sel"),
+    ("stg", "select/cmn/stg_sel"),
+    ("game", "game"),
 ];
+/// Each fighter's own, `NAMES` order: their name as the fight shows it is the first one there.
+const PLATES: [&str; 18] = [
+    "kasumi", "koryu", "genfu", "tina", "leon", "jannlee", "gokei", "ninja", "ein", "hayabusa", "zack", "suiken",
+    "bass", "sambo", "leifang", "helena", "ayane", "bosnin",
+];
+/// Ten texts for each of these: nationality, sex, birthday, blood type, height and weight, sizes, style, occupation,
+/// food, hobby. (Genra has none)
+const PROFILES: u32 = 0x368da0;
+const PROFILED: [&str; 17] = [
+    "kas", "ryu", "kor", "zac", "gen", "sui", "tin", "bas", "bay", "sam", "jan", "lei", "gok", "hik", "nin", "aya",
+    "kte",
+];
+
+/// Places below others, drawn from the same files: id, name, stage, its part. (Lorelei's 1 and 2 are narrow ledges on
+/// the way down)
+const LOWER: [(&str, &str, &str, u32); 5] = [
+    ("cas3", "Lorelei (Courtyard)", "cas", 3),
+    ("cas4", "Lorelei (Hall)", "cas", 4),
+    ("hon1", "DOATEC HK (Laboratory)", "hon", 1),
+    ("hl21", "Lost World (Lower)", "hl2", 1),
+    ("hl22", "Lost World (Falls)", "hl2", 2),
+];
+/// Who goes over an edge falls from .. to one of .. and loses so much (0x2036A8, 0xA59F0).
+const FALLS: [(&str, &[&str], u32); 5] = [
+    ("cas", &["cas3"], 30),
+    ("cas3", &["cas4"], 40),
+    ("hon", &["hon1", "hn2"], 50),
+    ("hil", &["hl21", "hl22"], 40),
+    ("jc2", &["jc3"], 30),
+];
+
+fn profile(exe: &Xbe, id: &str) -> Result<Vec<String>> {
+    let Some(i) = PROFILED.iter().position(|p| *p == id) else { return Ok(vec![]) };
+    let list = exe.at(PROFILES + 40 * i as u32)?;
+    (0..10)
+        .map(|k| {
+            let text = exe.at(u32le(list, 4 * k))?;
+            let text = &text[..text.iter().take(80).position(|&c| c == 0).context("a text without an end")?];
+            // (their own letters: this is the one that is not ASCII)
+            Ok(String::from_utf8_lossy(text).replace('[', "é"))
+        })
+        .collect()
+}
+
+/// The effects' pictures on one sheet, 512 x 832: a row of 4 of dust (each 2 x 2), a row of 8 small ones (dust, 6
+/// bursts, a drop), 5 rows of 4 of a splash.
+fn sheet(x: &xpr::Xpr) -> Result<xpr::Texture> {
+    let (width, height) = (512, 832);
+    let mut rgba = vec![0; 4 * width * height];
+    let rows = [(0, 128, vec![41, 42, 43, 44]), (128, 64, vec![115, 109, 110, 111, 112, 113, 114, 50])];
+    let rows =
+        rows.into_iter().chain((0..5).map(|r| (192 + 128 * r, 128, (18 + 4 * r..(22 + 4 * r).min(35)).collect())));
+    for (top, size, all) in rows {
+        for (k, i) in all.into_iter().enumerate() {
+            let t = x.textures.get(i).filter(|t| (t.width, t.height) == (size, size)).context("an effect's picture")?;
+            for (y, line) in t.rgba.chunks_exact(4 * size).enumerate() {
+                let at = 4 * ((top + y) * width + k * size);
+                rgba[at..at + line.len()].copy_from_slice(line);
+            }
+        }
+    }
+    Ok(xpr::Texture { width, height, rgba, translucent: true, alpha: true })
+}
 
 /// `f` of each item, on `jobs` threads (1: this one), in order; the first error ends it. The readers index the
 /// disc's data directly, so a panic in them is an error too.
@@ -203,31 +275,40 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
     let out = &Sub { inner: ctx.out, prefix: PREFIX.into() };
 
     // (the test stages and the movie's are no arenas)
-    // shortcut: cs2 and hl2 are only fallen into, and the game moves its world there (0x1033e0): without that they show
-    // the stage above. Add them with falls from stage to stage.
+    // (cs2 is a scene of the story)
     let stages: Vec<&Entry> = convert::stage_files(game)
         .into_iter()
         .filter(|e| !["tst", "ts2", "wal", "tgs", "cs2", "hl2"].contains(&stem(&e.path).trim_start_matches("stg")))
         .collect();
-    let effects = game.read(convert::EFFECTS)?;
-    let sprites = xpr::parse(&effects)?;
-    // (each runs the game's own code in a memory of 64 MB)
-    let arenas = each(ctx.jobs.min(6), &stages, |e| {
+    let lower = LOWER.iter().map(|&(id, name, from, part)| {
+        let e = convert::stage_files(game).into_iter().find(|e| stem(&e.path).trim_start_matches("stg") == from);
+        Ok((e.with_context(|| format!("no {from}"))?, id, name, part))
+    });
+    let stages = stages.into_iter().map(|e| {
         let id = stem(&e.path).trim_start_matches("stg");
-        let (glb, meta) = convert::stage(game, e, &effects, &sprites).with_context(|| id.to_string())?;
-        let file = format!("arenas/{id}.glb");
-        out.write(&file, &glb)?;
-        let f = convert::floor(game, e, &effects).with_context(|| id.to_string())?;
-        let heights = format!("arenas/{id}.floor");
-        out.write(&heights, &f.heights.iter().flat_map(|h| h.to_le_bytes()).collect::<Vec<_>>())?;
-        let walls: Vec<_> = f.walls.iter().map(|(w, kind)| json!([w[0], w[1], w[2], w[3], kind])).collect();
         let name = match id {
             "hn3" => "DOATEC HK",
             "jc4" => "Azuchi",
             _ => STAGES.iter().find(|s| s.0 == id).map_or(id, |s| s.1),
         };
+        Ok((e, id, name.trim_start_matches("Tag: "), 0))
+    });
+    let stages = stages.chain(lower).collect::<Result<Vec<_>>>()?;
+    let effects = game.read(convert::EFFECTS)?;
+    let sprites = xpr::parse(&effects)?;
+    // (each runs the game's own code in a memory of 64 MB)
+    let arenas = each(ctx.jobs.min(6), &stages, |&(e, id, name, part)| {
+        let (glb, meta) = convert::stage(game, e, part, &effects, &sprites).with_context(|| id.to_string())?;
+        let file = format!("arenas/{id}.glb");
+        out.write(&file, &glb)?;
+        let (f, light) = convert::floor(game, e, part, &effects).with_context(|| id.to_string())?;
+        let heights = format!("arenas/{id}.floor");
+        out.write(&heights, &f.heights.iter().flat_map(|h| h.to_le_bytes()).collect::<Vec<_>>())?;
+        let walls: Vec<_> = f.walls.iter().map(|(w, kind)| json!([w[0], w[1], w[2], w[3], kind])).collect();
+        let falls = FALLS.iter().find(|f| f.0 == id).map(|f| json!({"to": f.1, "damage": f.2}));
         ctx.log(&format!("arena {id}: {}", meta["triangles"]));
-        Ok(json!({"id": id, "name": name.trim_start_matches("Tag: "), "file": format!("{KIND}/{file}"), "floor": {
+        Ok(json!({"id": id, "name": name, "falls": falls,
+            "light": {"ambient": light.ambient, "lights": light.lights, "fog": light.fog}, "file": format!("{KIND}/{file}"), "floor": {
             "file": format!("{KIND}/{heights}"), "min": f.min, "step": f.step, "depth": f.depth, "base": f.base,
             "walls": walls, "start": f.start, "high": f.high, "turn": f.turn}}))
     })?;
@@ -252,6 +333,11 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
         v["name"] = json!(name);
         v["voice"] = json!(format!("voice_{voice}"));
         v["motions"] = json!(motions(file)?);
+        (v["weight"], v["song"]) = {
+            let (weight, song) = fight::person(&game.exe, skeleton)?;
+            (json!(weight), json!(song))
+        };
+        v["profile"] = json!(profile(&game.exe, id)?);
         v["skeleton"] = json!(character::skeleton(&game.exe, skeleton)?);
         let own = costumes.iter().map(|e| stem(&e.path)).filter(|c| c.starts_with(id));
         v["costumes"] = own.map(|c| format!("{KIND}/fighters/{c}.glb")).collect();
@@ -266,18 +352,48 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
     let sounds = each(ctx.jobs, &banks, |e| bank(game, e, out).with_context(|| e.path.clone()))?;
     ctx.log(&format!("sounds: {}", sounds.iter().sum::<usize>()));
 
-    let pictures = each(1, &PICTURES, |&(name, folder, i)| {
-        let e = game.files.iter().find(|e| e.path.starts_with(folder) && e.path.ends_with(".xpr")).context(folder)?;
-        let x = xpr::parse(&game.disc.entry(e)?)?;
-        let file = format!("pictures/{name}.png");
-        out.write(&file, &xpr::png(x.textures.get(i).context("a missing picture")?)?)?;
-        Ok(json!({"name": name, "file": format!("{KIND}/{file}")}))
+    // (from 64 on: the story's)
+    each(ctx.jobs, game.disc.afs("voice.afs", None)?.get(..32).context("few lines")?, |e| {
+        let d = game.disc.entry(e)?;
+        if d.first() != Some(&0x80) {
+            return Ok(()); // (numbers without a line)
+        }
+        out.write(&format!("sounds/line_{}.flac", e.path), &flac(&adx(&d)?.0)?)
     })?;
+
+    let sprite = |folder: &str| -> Result<xpr::Xpr> {
+        let path = format!("dat/sprite/{folder}/sprite.xpr");
+        let e = game.files.iter().find(|e| e.path == path).with_context(|| format!("no {path}"))?;
+        xpr::parse(&game.disc.entry(e)?)
+    };
+    let mut pictures = vec![];
+    let mut picture = |name: String, t: &xpr::Texture| -> Result<()> {
+        let file = format!("pictures/{name}.png");
+        out.write(&file, &xpr::png(t)?)?;
+        pictures.push(json!({"name": name, "file": format!("{KIND}/{file}")}));
+        Ok(())
+    };
+    for (name, folder) in PICTURES {
+        for (i, t) in sprite(folder)?.textures.iter().enumerate() {
+            picture(format!("{name}{i}"), t)?;
+        }
+    }
+    for (i, folder) in PLATES.iter().enumerate() {
+        let x = sprite(&format!("game/char/{folder}"))?;
+        picture(format!("plate{i}"), x.textures.first().context("no name")?)?;
+    }
+
+    out.write("pictures/effects.png", &xpr::png(&sheet(&sprites)?)?)?;
+    pictures.push(json!({"name": "effects", "file": format!("{KIND}/pictures/effects.png")}));
 
     let mut music = Vec::new();
     if !skip.contains(&"music") {
         music = each(ctx.jobs, &game.disc.afs("bgm.afs", None)?, |e| {
-            let (pcm, turn) = adx(&game.disc.entry(e)?).with_context(|| format!("song {}", e.path))?;
+            let (mut pcm, turn) = adx(&game.disc.entry(e)?).with_context(|| format!("song {}", e.path))?;
+            // (a player goes back at the file's end; some have a little after their loop)
+            if let Some([_, end]) = turn {
+                pcm.samples.truncate(end * usize::from(pcm.channels));
+            }
             let file = format!("music/{}.flac", e.path);
             out.write(&file, &flac(&pcm)?)?;
             let turn = turn.map(|t| t.map(|s| s as f64 / f64::from(pcm.rate)));

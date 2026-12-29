@@ -48,10 +48,10 @@ Without the feature `cli` (on by default) the library has no threads, ffmpeg or 
 
 ## Not converted
 
-- The swing of hair and clothes: the game computes it.
+- The swing of hair and clothes as motions: the game computes it (the gallery does too).
 - Lens flares, and one steam effect of the laboratory.
-- Lost World (Lower) and Lorelei (Indoor) show the stage above them: the game moves its world when somebody falls there.
-  The pack leaves both out.
+- The gallery's Lost World (Lower) and Lorelei (Indoor) show the stage above them: the game moves its world when somebody
+  falls there. The pack has these places on their own.
 - Discs of other regions are refused or untested.
 
 ## Checks

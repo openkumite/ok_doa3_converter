@@ -359,9 +359,74 @@ pub fn png(t: &Texture) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// An RGBA picture twice as wide and high (the game makes its fighters' small ones so): a smooth curve through the texels, then its edges drawn narrower, but never
+/// brighter or darker than what is next to them.
+pub fn finer(rgba: &[u8], [w, h]: [usize; 2]) -> Vec<u8> {
+    type Texel = [i32; 4];
+    // Catmull-Rom at a quarter of the way from `b` to `c`, in 128ths; the texels are in 16ths of a step
+    let between = |a: &Texel, b: &Texel, c: &Texel, d: &Texel| -> Texel {
+        std::array::from_fn(|k| {
+            let sum = (111 * b[k] + 29 * c[k] - 9 * a[k] - 3 * d[k]) >> 7;
+            sum.clamp(b[k].min(c[k]), b[k].max(c[k]))
+        })
+    };
+    // the places of the four texels around each new one, along a side
+    let around = |n: usize| {
+        let at = move |i: isize| i.clamp(0, n as isize - 1) as usize;
+        (0..2 * n as isize).map(move |x| {
+            let ahead = if x % 2 == 0 { -1 } else { 1 };
+            [-1, 0, 1, 2].map(|k| at(x / 2 + k * ahead))
+        })
+    };
+    let from: Vec<Texel> = rgba.as_chunks::<4>().0.iter().map(|p| p.map(|x| i32::from(x) << 4)).collect();
+    let across: Vec<[usize; 4]> = around(w).collect();
+    let mut wide = Vec::with_capacity(2 * w * h);
+    for row in from.chunks_exact(w) {
+        wide.extend(across.iter().map(|&[a, b, c, d]| between(&row[a], &row[b], &row[c], &row[d])));
+    }
+    let (w, line) = (2 * w, |y: usize| &wide[2 * w * y..][..2 * w]);
+    let mut big = Vec::with_capacity(2 * w * h);
+    for at in around(h) {
+        let [a, b, c, d] = at.map(line);
+        big.extend(a.iter().zip(b).zip(c).zip(d).map(|(((a, b), c), d)| between(a, b, c, d)));
+    }
+    let (h, line) = (2 * h, |y: usize| &big[w * y..][..w]);
+    let mut fine = Vec::with_capacity(4 * w * h);
+    for y in 0..h {
+        let (up, row, down) = (line(y.saturating_sub(2)), line(y), line((y + 2).min(h - 1)));
+        for (x, ((mid, u), d)) in row.iter().zip(up).zip(down).enumerate() {
+            let (l, r) = (&row[x.saturating_sub(2)], &row[(x + 2).min(w - 1)]);
+            let texel: [u8; 4] = std::array::from_fn(|c| {
+                let low = mid[c].min(u[c]).min(d[c]).min(l[c]).min(r[c]);
+                let high = mid[c].max(u[c]).max(d[c]).max(l[c]).max(r[c]);
+                let sharp = mid[c] + ((5 * (4 * mid[c] - u[c] - d[c] - l[c] - r[c])) >> 5);
+                ((sharp.clamp(low, high) + 8) >> 4) as u8
+            });
+            fine.extend(texel);
+        }
+    }
+    fine
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finer_keeps_colours_and_places() {
+        let rgba: Vec<u8> =
+            (0..16 * 8).flat_map(|i| if i % 16 < 8 { [10, 20, 30, 255] } else { [200, 100, 50, 255] }).collect();
+        let fine = finer(&rgba, [16, 8]);
+        assert_eq!(fine.len(), 4 * 32 * 16);
+        for (i, p) in fine.chunks(4).enumerate() {
+            // (the edge is where it was, and no wider than two texels)
+            match i % 32 {
+                0..15 => assert_eq!(p, [10, 20, 30, 255], "{i}"),
+                17.. => assert_eq!(p, [200, 100, 50, 255], "{i}"),
+                _ => assert!((10..=200).contains(&p[0])),
+            }
+        }
+    }
 
     #[test]
     fn swizzle_covers_every_texel_once() {

@@ -4,7 +4,7 @@ use crate::character::{self as chr, Frame, NBONES};
 use crate::disc::{Disc, Entry, Xbe};
 use crate::gltf::{Gltf, Prim};
 use crate::motion::{self, Motion};
-use crate::stage::{EFFECT, FLAKES, Facing, Floor, Play, SPARK, Stage, Track};
+use crate::stage::{EFFECT, FLAKES, Facing, Floor, Light, Play, SPARK, Stage, Track};
 use crate::xpr::{self, Material, Object, Texture, Xpr};
 use anyhow::{Context, Result};
 use ok_converter_common::io::DiscFile;
@@ -100,6 +100,12 @@ struct Look {
     scroll: [u32; 2],
     /// diffuse colour, bits
     colour: [u32; 4],
+    /// the texture is a picture of what is around: it lies where the surface mirrors, not at the vertices' places
+    mirrors: bool,
+    /// such a picture over the texture, by its own alpha: silk, satin, metal
+    sheen: Option<usize>,
+    /// how strongly it shines and how narrow that is, bits
+    shine: [u32; 2],
 }
 
 /// Primitives by look, their materials made at the end.
@@ -176,6 +182,13 @@ impl<'a> Mesh<'a> {
 
     fn look(&self, m: &Material) -> Look {
         let layer = m.layers.first();
+        // (Direct3D's camera space reflection vector)
+        let mirrors = |l: &&xpr::Layer| l.flags >> 24 == 1;
+        let known = |t: &usize| *t < self.textures.len();
+        // (4: blended by its alpha; over a texture with holes it would close them)
+        let sheen = m.layers.get(1).filter(mirrors).filter(|l| l.mode == 4).and_then(|l| l.texture).filter(known);
+        let solid = layer.and_then(|l| l.texture).filter(known).is_some_and(|t| !self.textures[t].alpha);
+        let strong = m.specular.into_iter().fold(0.0, f32::max);
         Look {
             texture: layer.and_then(|l| l.texture).filter(|&t| t < self.textures.len()),
             blend: m.flags & 1 != 0,
@@ -183,6 +196,10 @@ impl<'a> Mesh<'a> {
             prelit: m.prelit,
             scroll: m.scroll.map(f32::to_bits),
             colour: if m.prelit { [1.0; 4] } else { m.diffuse }.map(f32::to_bits),
+            mirrors: !m.prelit && layer.filter(mirrors).is_some(),
+            sheen: sheen.filter(|_| solid && !m.prelit),
+            // (a power of 0 is no light at all)
+            shine: if m.prelit || m.power < 1.0 { [0.0; 2] } else { [strong, m.power] }.map(f32::to_bits),
         }
     }
 
@@ -212,7 +229,17 @@ impl<'a> Mesh<'a> {
             }
             let scroll = look.scroll.map(f32::from_bits);
             if scroll != [0.0; 2] {
-                g.materials[m]["extras"] = json!({"scroll": scroll});
+                g.materials[m]["extras"]["scroll"] = json!(scroll);
+            }
+            if look.mirrors {
+                g.materials[m]["extras"]["mirrors"] = json!(true);
+            }
+            if let Some(t) = look.sheen {
+                g.materials[m]["extras"]["sheen"] = json!(picture(g, self.textures, t, pictures)?);
+            }
+            let shine = look.shine.map(f32::from_bits);
+            if shine[0] > 0.0 {
+                g.materials[m]["extras"]["shine"] = json!(shine);
             }
             p.material = Some(m);
             list.push(p);
@@ -399,25 +426,31 @@ struct Life {
 /// The snow's picture on its stage.
 const FLAKE: usize = 11;
 
-/// What to run of a stage: more than once if its floors are drawn apart.
-fn plays(id: &str) -> Result<Vec<Play>> {
+/// What to run of a stage: more than once if its floors are drawn apart. `part`: one of the places below, alone.
+fn plays(id: &str, part: u32) -> Result<Vec<Play>> {
     let one = |number| Play { number, ..Play::default() };
     Ok(match id {
+        _ if part > 0 => vec![Play { floor: part, ..number(id)? }],
         // (cutscenes: these draw nothing outside a scene)
         "hn3" => vec![Play { scene: 53, ..one(24) }],
         "tgs" => vec![Play { scene: 47, ..one(27) }],
         "jc4" => vec![one(25)],
         // (the laboratory at the bottom of the shaft)
         "hon" => vec![one(3), Play { floor: 1, ..one(3) }],
-        _ => vec![one(STAGES.iter().position(|s| s.0 == id).context("an unknown stage")? as u32)],
+        _ => vec![number(id)?],
     })
 }
 
+fn number(id: &str) -> Result<Play> {
+    let n = STAGES.iter().position(|s| s.0 == id).context("an unknown stage")?;
+    Ok(Play { number: n as u32, ..Play::default() })
+}
+
 /// Runs a stage's code: what it draws, and into the materials how it moves their textures.
-fn life(game: &Game, id: &str, file: &[u8], effects: &[u8], x: &mut Xpr) -> Result<Life> {
+fn life(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8], x: &mut Xpr) -> Result<Life> {
     let dat = game.read(&format!("dat/stage/stage{id}/s{id}_dat.bin"))?;
     let mut life = Life { tracks: vec![], flakes: vec![], facing: BTreeMap::new(), scene: false };
-    for play in plays(id)? {
+    for play in plays(id, part)? {
         let load = || Stage::load(&game.exe, play, file, &dat, effects);
         for (object, how) in Stage::facing([load()?, load()?, load()?, load()?], SETTLE + LOOP + LIFE)? {
             life.facing.entry(object).or_insert(how);
@@ -435,11 +468,14 @@ fn life(game: &Game, id: &str, file: &[u8], effects: &[u8], x: &mut Xpr) -> Resu
     Ok(life)
 }
 
-/// Where one fights in a stage.
-pub fn floor(game: &Game, e: &Entry, effects: &[u8]) -> Result<Floor> {
+/// Where one fights in a stage, and in what light.
+pub fn floor(game: &Game, e: &Entry, part: u32, effects: &[u8]) -> Result<(Floor, Light)> {
     let id = stem(&e.path).trim_start_matches("stg");
     let dat = game.read(&format!("dat/stage/stage{id}/s{id}_dat.bin"))?;
-    Stage::load(&game.exe, plays(id)?[0], &game.disc.entry(e)?, &dat, effects)?.floor()
+    let mut stage = Stage::load(&game.exe, plays(id, part)?[0], &game.disc.entry(e)?, &dat, effects)?;
+    let floor = stage.floor()?;
+    let light = stage.light(SETTLE, [floor.start[0], floor.high + 1., floor.start[1]])?;
+    Ok((floor, light))
 }
 
 /// The texture coordinates of the objects' vertices, lit and pre-lit.
@@ -655,12 +691,12 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
     Ok(moving)
 }
 
-/// A stage as GLB, and what the gallery says about it; `effects`, `sprites`: the effects' file and its models.
-pub fn stage(game: &Game, e: &Entry, effects: &[u8], sprites: &Xpr) -> Result<(Vec<u8>, Value)> {
+/// A stage (or its place below number `part`) as GLB, and what the gallery says about it; `effects`, `sprites`: the effects' file and its models.
+pub fn stage(game: &Game, e: &Entry, part: u32, effects: &[u8], sprites: &Xpr) -> Result<(Vec<u8>, Value)> {
     let id = stem(&e.path).trim_start_matches("stg");
     let file = game.disc.entry(e)?;
     let mut x: Xpr = xpr::parse(&file)?;
-    let life = life(game, id, &file, effects, &mut x).with_context(|| format!("the code of {id}"))?;
+    let life = life(game, id, part, &file, effects, &mut x).with_context(|| format!("the code of {id}"))?;
     let mut g = Gltf::default();
     let mut triangles = 0;
     let mut sources = [

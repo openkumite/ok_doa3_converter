@@ -216,6 +216,27 @@ const WALL_COUNT: u32 = 0x86180c;
 /// By stage: how many places to start from, and where they are (x, z, angle, distance).
 const STARTS: u32 = 0x307058 + 0x32 * 8;
 
+/// The lights as they are, 0x58 bytes each: type (1 from afar, 2 a lamp), then ambient, diffuse, the way it shines
+/// (up, round: 0x10000 a circle), place, how it fades (1 / (a + b d + c d^2)), how far it reaches.
+const LIGHTS: u32 = 0x85_c6d8;
+/// Whether there is fog, its colour (0 to 255), from where to where.
+const FOG: [u32; 3] = [0x91_0070, 0x91_0078, 0x91_0084];
+/// The lower part of the Lost World is a ring of three places: the one drawn as it lies, the one before it and where
+/// that is then.
+const RING: u32 = 0x87_74d0;
+const RING_OLD: u32 = 0x87_75e0;
+const RING_PLACES: u32 = 0x38_6f08;
+const RING_STAGE: u32 = 14;
+
+/// What lights a stage's fighters, near where they start.
+pub struct Light {
+    pub ambient: [f32; 3],
+    /// Towards each light, and its colour there; the strongest first.
+    pub lights: Vec<([f32; 3], [f32; 3])>,
+    /// Colour (0 to 1), from where to where.
+    pub fog: Option<([f32; 3], [f32; 2])>,
+}
+
 /// What to run: a stage by its number (its place in `convert::STAGES` if it is there), and which part of it.
 #[derive(Clone, Copy, Default)]
 pub struct Play {
@@ -390,6 +411,15 @@ impl Stage {
             }
         }
         s.pictures.remove(&0);
+        if play.number == RING_STAGE && play.floor > 0 {
+            for (i, v) in [play.floor, 0, 0].into_iter().enumerate() {
+                s.cpu.store(RING + i as u32, 1, v)?;
+            }
+            for i in (0..12).step_by(4) {
+                let v = s.cpu.u32(RING_PLACES + 16 * play.floor + i)?;
+                s.cpu.store(RING_OLD + i, 4, v)?;
+            }
+        }
         Ok(s)
     }
 
@@ -522,6 +552,44 @@ impl Stage {
             }
         }
         Ok(out)
+    }
+
+    /// The lights after some frames, as they are at `at`.
+    pub fn light(&mut self, skip: usize, at: [f32; 3]) -> Result<Light> {
+        self.play(skip, 0)?;
+        let c = &self.cpu;
+        let three = |at: u32| Ok::<_, anyhow::Error>([c.f32(at)?, c.f32(at + 4)?, c.f32(at + 8)?]);
+        let mut lights = Vec::new();
+        for l in (0..8).map(|i| LIGHTS + 0x58 * i) {
+            let kind = c.u32(l)? & 0xff;
+            let mut color = three(l + 0x18)?;
+            let angles = c.u32(l + 0x24)?;
+            let toward = match kind {
+                1 => {
+                    let turn = |v: u32| (v as i16 as f32 / 65536. * std::f32::consts::TAU).sin_cos();
+                    let ((up, flat), (x, z)) = (turn(angles), turn(c.u32(l + 0x28)?));
+                    [x * flat, up, z * flat]
+                }
+                2 => {
+                    let (p, k) = (three(l + 0x2c)?, three(l + 0x38)?);
+                    let d: [f32; 3] = std::array::from_fn(|i| p[i] - at[i]);
+                    let far = d.iter().map(|x| x * x).sum::<f32>().sqrt().max(0.1);
+                    let part =
+                        if far > c.f32(l + 0x44)? { 0. } else { 1. / (k[0] + far * (k[1] + far * k[2])).max(0.5) };
+                    color = color.map(|x| x * part);
+                    d.map(|x| x / far)
+                }
+                _ => continue,
+            };
+            if toward.iter().chain(&color).all(|x| x.is_finite()) && color.iter().any(|x| *x > 0.02) {
+                lights.push((toward, color));
+            }
+        }
+        lights.sort_by(|a, b| b.1.iter().sum::<f32>().total_cmp(&a.1.iter().sum()));
+        lights.truncate(3);
+        let on = c.u32(FOG[0])? != 0;
+        let fog = (three(FOG[1])?.map(|x| x / 255.), [c.f32(FOG[2])?, c.f32(FOG[2] + 4)?]);
+        Ok(Light { ambient: three(LIGHTS + 8)?, lights, fog: on.then_some(fog).filter(|f| f.1[0] < f.1[1]) })
     }
 
     pub fn floor(&mut self) -> Result<Floor> {

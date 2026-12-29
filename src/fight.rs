@@ -5,16 +5,18 @@
 //!   gives the action (the matcher: 0x1E490, its ops' jump table: 0x1E9B0).
 //! - [2] attacks, 0x24 bytes: 10 reactions (standing: hit, from behind, guarded, counter hit, the same from behind; then
 //!   the same for the crouching), 2 for one in the air, i16 how it is held (0 high P, 1 high K, 2 mid P, 3 mid K, 4 low P,
-//!   5 low K, below 0 not), u8 level (its low 2 bits: 1 high, 2 mid, 3 low), damage in the last byte.
+//!   5 low K, below 0 not), u8 level (its low 2 bits: 1 high, 2 mid, 3 low), u16 +0x1c the action that follows a hit,
+//!   i8 +0x1f and +0x20 how many ticks before the attacker the other is free (guarded, hit), u8 +0x21 which list of
+//!   turns a launch gets (0x32F9D0), damage in the last byte.
 //! - [3] per hold and way to stand 6 actions, one for each kind of attack; [32] per grab 19 numbers, the actions first.
 //! - [4] attacks on one who is down, 0x20 bytes: +4 the damages up to 0xFF, +0x18 the victim's 2 actions.
 //! - [6] throws, [7] holds, 0x18 bytes: f32 how far apart the two stand, u8 +4 and +5, +8 the damages up to 0xFF.
 //! - [8] reactions 0..0x1E and from 0x2AB on, 16 bytes: u16 move, u8 +3 its state (7 guard, 8 hit, 9 fall), u8 +4
-//!   ticks (0xFF: as long as the motion); the executable has those between.
+//!   ticks (0xFF: as long as the motion), u8 +0xc launch (0x32F068, 0xFF: none); the executable has those between.
 //! - [13] hit spheres, [19] parts that hit: (bone, 1, sphere) up to 0xFF.
-//! - [20] per action 6 u16: ticks before the hit, of the hit, after it, ..
+//! - [20] per action 6 u16: ticks before the hit, of the hit, after it, .., .., the last of turning to the other
 //! - [21] per move its script: 5 words, then ops (`LENGTH`): 1 waits for a frame, 3 is a sound, 4 / 0x21 starts the hit
-//!   with a list of [19], 5 ends it.
+//!   with a list of [19], 5 ends it, `KEPT`: others the fight needs.
 
 use crate::disc::{Xbe, f32le, u16le, u32le};
 use anyhow::{Context, Result, ensure};
@@ -25,6 +27,18 @@ const REACTIONS: u32 = 0x33_a058;
 const FIRST: usize = 0x1e;
 const OWN: usize = 0x2ab;
 const ACT: u8 = 0x22;
+/// How a reaction throws: 170 of i32 angle (a turn: 0x10000), f32 metres a tick, u8 which gravity.
+const LAUNCHES: u32 = 0x32_f068;
+/// 5 of f32: down in a tick rising, falling, what is left of the speed ahead, what is taken from it.
+const GRAVITIES: u32 = 0x32_f860;
+/// Per fighter f32: how far they are thrown.
+const WEIGHTS: u32 = 0x32_fa40;
+/// Per fighter u8: their song.
+const SONGS: u32 = 0x30_6ae0;
+/// 0xE a part of a throw's damage (in the victim's), 0x13 the camera shakes, 0x15 the motion stops for so long,
+/// 0x1A .. 0x1B a hold can catch it, 0x20 the stunned cannot hold, 0x22 / 0x2D the sound of a hit / a counter hit,
+/// 9 / 0x39 .. 0x3A the next of a string can start.
+const KEPT: [u16; 11] = [9, 0xe, 0x13, 0x15, 0x1a, 0x1b, 0x20, 0x22, 0x2d, 0x39, 0x3a];
 
 /// How many bytes follow a command's op.
 fn args(op: u8) -> Result<usize> {
@@ -120,9 +134,10 @@ fn u16s(d: &[u8]) -> Vec<u16> {
     d.as_chunks::<2>().0.iter().map(|w| u16le(w, 0)).collect()
 }
 
-/// A move's hits [[from, before, part]..] and sounds [[frame, id]..].
+/// A move's hits [[from, before, part]..], sounds [[frame, id]..] and `KEPT` ops [[frame, op, number]..].
 fn script(d: &[u8], mut at: usize) -> Value {
-    let (mut hits, mut sounds): (Vec<[u16; 3]>, Vec<[u16; 2]>) = Default::default();
+    let (mut hits, mut more) = (Vec::<[u16; 3]>::new(), Vec::<[u16; 3]>::new());
+    let mut sounds = Vec::<[u16; 2]>::new();
     let mut frame = 0;
     let mut on = None;
     at += 10;
@@ -136,11 +151,12 @@ fn script(d: &[u8], mut at: usize) -> Value {
             4 => on = Some((frame, 1)),
             0x21 => on = Some((frame, a)),
             5 => hits.extend(on.take().map(|(from, part)| [from, frame, part])),
+            _ if KEPT.contains(&op) => more.push([frame, op, if n > 1 { a } else { 0 }]),
             _ => {}
         }
         at += 2 * n;
     }
-    json!([hits, sounds])
+    json!([hits, sounds, more])
 }
 
 /// Per move that has one its script.
@@ -149,22 +165,34 @@ fn scripts(d: &[u8], table: usize) -> Result<Value> {
     let all = (0..1024).map(|i| u32le(d, table + 4 * i) as usize).enumerate().filter(|p| p.1 != 0);
     Ok(all
         .map(|(i, p)| (i.to_string(), script(d, p)))
-        .filter(|v| v.1 != json!([[], []]))
+        .filter(|v| v.1 != json!([[], [], []]))
         .collect::<serde_json::Map<_, _>>()
         .into())
 }
 
 fn reactions(r: &[&[u8]]) -> Vec<Value> {
-    r.iter().map(|r| json!([u16le(r, 0), r[3], r[4]])).collect()
+    r.iter().map(|r| json!([u16le(r, 0), r[3], r[4], r[0xc]])).collect()
 }
 
 /// The reactions every fighter shares, from 0x1E on, and the common moves' scripts (`anime_cm.bin`: its offset 0).
 pub fn common(exe: &Xbe, anime: &[u8]) -> Result<Value> {
     let d = exe.at(REACTIONS)?.get(..16 * (OWN - FIRST)).context("the reactions end early")?;
     let table = u32le(anime.get(..4).context("no common scripts")?, 0) as usize;
-    Ok(
-        json!({"reactions": reactions(&d.as_chunks::<16>().0.iter().map(|r| &r[..]).collect::<Vec<_>>()), "moves": scripts(anime, table)?}),
-    )
+    let some = |at: u32, n: usize| exe.at(at)?.get(..n).context("the launches end early");
+    let launch = |r: &[u8; 12]| json!([u32le(r, 0) as i32, f32le(r, 4), r[8]]);
+    let gravity = |r: &[u8; 16]| [0, 4, 8, 12].map(|o| f32le(r, o));
+    Ok(json!({
+        "reactions": reactions(&d.as_chunks::<16>().0.iter().map(|r| &r[..]).collect::<Vec<_>>()),
+        "moves": scripts(anime, table)?,
+        "launches": some(LAUNCHES, 170 * 12)?.as_chunks().0.iter().map(launch).collect::<Vec<_>>(),
+        "gravities": some(GRAVITIES, 5 * 16)?.as_chunks().0.iter().map(gravity).collect::<Vec<_>>(),
+    }))
+}
+
+/// What the executable has of the fighter with this number: how far they are thrown, their song.
+pub fn person(exe: &Xbe, id: usize) -> Result<(f32, u8)> {
+    let weight = exe.at(WEIGHTS)?.get(4 * id..4 * id + 4).context("no weight")?;
+    Ok((f32le(weight, 0), *exe.at(SONGS)?.get(id).context("no song")?))
 }
 
 /// A fighter's file as JSON: the numbers above as they are, the commands' bytes in reading order.
@@ -183,7 +211,10 @@ pub fn fighter(d: &[u8]) -> Result<Value> {
     let attacks: Vec<Value> = b
         .records(2, 0x24)?
         .iter()
-        .map(|r| json!({"reactions": u16s(&r[..24]), "hold": u16le(r, 0x18) as i16, "level": r[0x1a] & 3, "damage": r[0x23]}))
+        .map(|r| {
+            json!({"reactions": u16s(&r[..24]), "hold": u16le(r, 0x18) as i16, "level": r[0x1a] & 3, "damage": r[0x23],
+            "next": u16le(r, 0x1c), "less": [r[0x1f] as i8, r[0x20] as i8], "turns": r[0x21]})
+        })
         .collect();
     let pairs = |i: usize| -> Result<Vec<Value>> {
         let one =
@@ -208,7 +239,7 @@ pub fn fighter(d: &[u8]) -> Result<Value> {
         "grabs": b.records(32, 38)?.into_iter().map(u16s).collect::<Vec<_>>(),
         "reactions": reactions(&b.records(8, 16)?),
         "spheres": spheres, "parts": parts,
-        "frames": b.records(20, 12)?.iter().map(|r| u16s(&r[..8])).collect::<Vec<_>>(),
+        "frames": b.records(20, 12)?.iter().map(|r| u16s(r)).collect::<Vec<_>>(),
         "moves": scripts(d, b.heads[21])?,
     }))
 }
@@ -229,8 +260,9 @@ mod tests {
 
     #[test]
     fn scripts_give_hits_and_sounds() {
-        let words = [0u16, 0x33, 1, 2, 10, 0x22, 0, 1, 9, 0x21, 3, 3, 0x14, 1, 11, 5, 1, 0x13, 0x45, 0, 10, 0xffff, 0];
+        let words =
+            [0u16, 0x33, 1, 2, 10, 0x22, 0, 1, 9, 0x21, 3, 3, 0x14, 1, 11, 5, 0x39, 0x13, 0x45, 0, 10, 0xffff, 0];
         let d: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        assert_eq!(script(&d, 0), json!([[[9, 11, 3]], [[9, 0x14]]]));
+        assert_eq!(script(&d, 0), json!([[[9, 11, 3]], [[9, 0x14]], [[0, 0x22, 0], [11, 0x39, 0], [11, 0x13, 0]]]));
     }
 }
