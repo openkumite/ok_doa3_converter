@@ -29,6 +29,15 @@ impl Texture {
             row(y0) * (1.0 - fy) + row(y1) * fy
         })
     }
+    /// How much is seen at a vertex's place, 0 to 1.
+    pub fn alpha_at(&self, [u, v]: [f32; 2]) -> f32 {
+        self.at(u, v)[3] / 255.0
+    }
+    /// How much of what lies behind it hides, all over, 0 to 1.
+    pub fn density(&self) -> f32 {
+        let sum: u64 = self.rgba.as_chunks::<4>().0.iter().map(|t| u64::from(t[3])).sum();
+        sum as f32 / 255.0 / (self.rgba.len() / 4).max(1) as f32
+    }
     /// This one with `over` on it by its alpha, as large as the larger one.
     pub fn under(&self, over: &Texture) -> Texture {
         let (width, height) = (self.width.max(over.width), self.height.max(over.height));
@@ -457,6 +466,9 @@ mod tests {
         let both = base.under(&one(2, 1, &[[0, 200, 0, 0], [0, 200, 0, 255]]));
         assert_eq!((both.width, both.height), (2, 1));
         assert_eq!(both.rgba, [[100, 0, 200, 255], [0, 200, 0, 255]].concat());
+        let half = one(2, 1, &[[0; 4], [255; 4]]);
+        assert_eq!([0.25, 0.5, 0.75].map(|u| half.alpha_at([u, 0.5])), [0.0, 0.5, 1.0]);
+        assert_eq!(half.density(), 0.5);
     }
 
     #[test]
