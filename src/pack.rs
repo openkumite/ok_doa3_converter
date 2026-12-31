@@ -5,24 +5,29 @@
 //!                           "common": {"motions", "reactions", "moves"},
 //!                           "fighters": [{"id", "name", "voice", "motions", "skeleton", "costumes", "stance",
 //!                             "profile": [ten texts, or none], and the fight data of fight.rs}..],
-//!                           "arenas": [{"id", "name", "file", "floor": {"file", "min": [x, z], "step",
+//!                           "arenas": [{"id", "name", "file", "sounds": [{"file", "loop" (s it goes back to from its
+//!                           end, or null), "at": [[tick, volume (0: it stops)]]}], after `HEARD` ticks again from
+//!                           `AGAIN` on, "floor": {"file", "min": [x, z], "step",
 //!                             "depth", "base", "walls": [x, z, x, z, kind].., "start": [x, z], "high", "turn", "blind": {..}},
 //!                             "light": {"ambient", "lights": [[toward, colour]..],
 //!                               "fog": [colour, [from, to]] or null},
 //!                             "falls": {"to": [id].., "damage"} or null}..],
 //!                           "pictures": [{"name", "file"}],
-//!                           "music": [{"name", "file", "loop" ([from, to] in seconds, or null)}]}
+//!                           "music": [{"name", "file", "loop" ([from, to] in seconds, or null)}],
+//!                           "movies": [{"id" (whose ending, `PROFILED`; "opening", "staff"), "file", "seconds"}]}
 //! assets/doa3/fighters/ID.glb   a costume, without motions
 //! assets/doa3/motions/NAME.mot  as on the disc
 //! assets/doa3/arenas/ID.glb, ID.floor (heights, u16: see `stage::Floor`), ID.blind (bits: see `sight::Blind`)
 //! assets/doa3/pictures/NAME.png
-//! assets/doa3/sounds/BANK_NNN.flac, line_NNN.flac (the announcer)
+//! assets/doa3/sounds/BANK_NNN.flac, line_NNN.flac (the announcer, what the fighters say)
 //! assets/doa3/music/NNN.flac    up to where its loop goes back
+//! assets/doa3/movies/ID_NN.m1v  MPEG-1 video as on the disc (`mpeg::Decoder`, `mpeg::PIECE`); ID.pictures: per picture u32 bytes * 4
+//!                               + its kind (`mpeg::Kind`); ID.flac its sound
 //! ```
 
 use crate::convert::{self, FIGHTERS, Game, STAGES, stem};
 use crate::disc::{Entry, Xbe, u16le, u32le};
-use crate::{character, fight, sight, xpr};
+use crate::{character, fight, mpeg, sight, xpr};
 use anyhow::{Context, Result, anyhow, ensure};
 use ok_converter_common::io::{Ctx, DiscFile, Sub, Vfs};
 use ok_converter_common::psx::{Pcm, flac};
@@ -33,7 +38,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 pub const FORMAT: u32 = 4;
 pub const KIND: &str = "doa3";
 /// What a conversion can leave out (`skip`).
-pub const OPTIONAL: [&str; 1] = ["music"];
+pub const OPTIONAL: [&str; 2] = ["music", "movies"];
 const PREFIX: &str = "assets/doa3";
 
 /// The game's own order on its select screen's pictures: file prefix, name.
@@ -58,7 +63,7 @@ const NAMES: [(&str, &str); 18] = [
     ("bni", "Genra"),
 ];
 /// The menus' and the fight's pictures: what `pictures` names them (and a number behind it), under `dat/sprite`.
-const PICTURES: [(&str, &str); 7] = [
+const PICTURES: [(&str, &str); 9] = [
     ("base", "base"),
     ("demo", "demo"),
     ("cmn", "select/cmn"),
@@ -66,6 +71,8 @@ const PICTURES: [(&str, &str); 7] = [
     ("chr", "select/cmn/chr_sel"),
     ("stg", "select/cmn/stg_sel"),
     ("game", "game"),
+    ("the", "select/cmn/theater"),
+    ("team", "result/team"),
 ];
 /// Each fighter's own, `NAMES` order: their name as the fight shows it is the first one there.
 const PLATES: [&str; 18] = [
@@ -109,6 +116,41 @@ fn profile(exe: &Xbe, id: &str) -> Result<Vec<String>> {
             Ok(String::from_utf8_lossy(text).replace('[', "é"))
         })
         .collect()
+}
+
+/// A movie of the disc, and what the manifest says of it.
+fn movie(game: &Game, id: &str, name: &str, out: &dyn Vfs) -> Result<serde_json::Value> {
+    let &(at, size) = game.disc.files.get(name).context("the disc does not have it")?;
+    let mut parts = mpeg::Demux::default();
+    let (mut list, mut piece, mut files) = (vec![], vec![], 0);
+    let mut write = |piece: &mut Vec<u8>| {
+        files += 1;
+        out.write(&format!("movies/{id}_{:02}.m1v", files - 1), &std::mem::take(piece))
+    };
+    // (some have hundreds of megabytes: never all of it at once)
+    let step = mpeg::PIECE as u64;
+    for from in (0..size).step_by(mpeg::PIECE) {
+        parts.feed(&game.disc.read(at + from, step.min(size - from))?)?;
+        let (pictures, video) = parts.take(from + step >= size)?;
+        let mut at = 0;
+        for (n, kind) in pictures {
+            let one = &video[at..at + n as usize];
+            if !piece.is_empty() && piece.len() + one.len() > mpeg::PIECE {
+                write(&mut piece)?;
+            }
+            piece.extend_from_slice(one);
+            at += one.len();
+            list.extend((n << 2 | kind as u32).to_le_bytes());
+        }
+    }
+    ensure!(!piece.is_empty(), "no video");
+    write(&mut piece)?;
+    out.write(&format!("movies/{id}.pictures"), &list)?;
+    let pcm = adx(&parts.sound)?.0;
+    // (its head names twice as many pictures a second as there are: what the sound lasts is right)
+    let seconds = pcm.samples.len() as f64 / f64::from(pcm.channels) / f64::from(pcm.rate);
+    out.write(&format!("movies/{id}.flac"), &flac(&pcm)?)?;
+    Ok(json!({"id": id, "file": format!("{KIND}/movies/{id}"), "seconds": seconds}))
 }
 
 /// The effects' pictures on one sheet, 512 x 832: a row of 4 of dust (each 2 x 2), a row of 8 small ones (dust, 6
@@ -205,6 +247,8 @@ fn adx(d: &[u8]) -> Result<(Pcm, Option<[usize; 2]>)> {
 
 /// A clip of a `.wva` bank: u32 size, a WAVEFORMATEX, its data at +0x20. Xbox ADPCM: per channel 4 bytes (a sample, the
 /// step's index), then 64 samples of 4 bits, 8 of a channel at a time.
+///
+/// At +0x18 where it turns back from and to, in samples: none, 0.
 fn clip(d: &[u8], at: usize) -> Result<Pcm> {
     const STEP: [i32; 89] = {
         // (the IMA table)
@@ -264,6 +308,57 @@ fn bank(game: &Game, e: &Entry, out: &dyn Vfs) -> Result<usize> {
     Ok(n)
 }
 
+/// So many ticks of an arena's sounds are written down, and which of them come again then.
+pub const HEARD: u32 = 2400;
+pub const AGAIN: u32 = 600;
+
+/// An arena's own sounds: what goes on by itself, not what the fighters break or fall into.
+fn ambience(game: &Game, e: &Entry, part: u32, effects: &[u8], out: &dyn Vfs) -> Result<Vec<serde_json::Value>> {
+    let id = stem(&e.path).trim_start_matches("stg");
+    // (the disc has none for some)
+    let Ok(d) = game.read(&format!("sound/env_se/env_{id}.wva")) else { return Ok(vec![]) };
+    let count = u32le(&d, 0) as usize;
+    ensure!(4 + 4 * count <= d.len(), "a bad clip count");
+    let mut clips = Vec::new();
+    for i in 0..count {
+        let at = u32le(&d, 4 + 4 * i) as usize;
+        clips.push(if at == 0 { None } else { Some((clip(&d, at)?, u32le(&d, at + 0x18), u32le(&d, at + 0x1c))) });
+    }
+    let frames = |c: &Option<(Pcm, u32, u32)>| match c {
+        Some((_, _, 1..)) => u32::MAX,
+        Some((p, ..)) => (p.samples.len() / usize::from(p.channels)) as u32 * 60 / p.rate,
+        None => 0,
+    };
+    let heard = convert::sounds(game, e, part, effects, clips.iter().map(frames).collect(), HEARD as usize)?;
+    let mut all = Vec::new();
+    for (i, c) in clips.into_iter().enumerate() {
+        let Some((mut pcm, from, to)) = c else { continue };
+        let mut at: Vec<(u32, f32)> = Vec::new();
+        // (Genra's stage: what goes with the moves is not heard without them)
+        for h in heard.iter().filter(|h| h.clip as usize == i && (id != "bos" || to > 0)) {
+            let v = h.volume.clamp(0., 1.);
+            match at.last_mut() {
+                // (from several places at once, or stopped to begin anew)
+                Some(a) if a.0 == h.tick => a.1 = v,
+                // (on already)
+                Some(a) if to > 0 && a.1 == v => {}
+                _ => at.push((h.tick, v)),
+            }
+        }
+        if at.iter().all(|a| a.1 == 0.) {
+            continue;
+        }
+        if to > 0 {
+            pcm.samples.truncate(to as usize * usize::from(pcm.channels));
+        }
+        let back = (to > 0).then(|| f64::from(from) / f64::from(pcm.rate));
+        let file = format!("sounds/env_{id}_{i:03}.flac");
+        out.write(&file, &flac(&pcm)?)?;
+        all.push(json!({"file": format!("{KIND}/{file}"), "loop": back, "at": at}));
+    }
+    Ok(all)
+}
+
 /// Whether a fighter's model is one of the costumes to fight in.
 fn wears(file: &str) -> bool {
     // (kas10 is no costume: an undressed figure of a scene of the story)
@@ -302,8 +397,8 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
     let stages = stages.chain(lower).collect::<Result<Vec<_>>>()?;
     let effects = game.read(convert::EFFECTS)?;
     let sprites = xpr::parse(&effects)?;
-    // (each runs the game's own code in a memory of 64 MB)
-    let arenas = each(ctx.jobs.min(6), &stages, |&(e, id, name, part)| {
+    // (each takes up to 400 MB)
+    let arenas = each(ctx.jobs.min(4), &stages, |&(e, id, name, part)| {
         let (glb, meta) = convert::stage(game, e, part, &effects, &sprites).with_context(|| id.to_string())?;
         let file = format!("arenas/{id}.glb");
         out.write(&file, &glb)?;
@@ -319,7 +414,8 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
         let walls: Vec<_> = f.walls.iter().map(|(w, kind)| json!([w[0], w[1], w[2], w[3], kind])).collect();
         let falls = FALLS.iter().find(|f| f.0 == id).map(|f| json!({"to": f.1, "damage": f.2}));
         ctx.log(&format!("arena {id}: {}", meta["triangles"]));
-        Ok(json!({"id": id, "name": name, "falls": falls,
+        let sounds = ambience(game, e, part, &effects, out).with_context(|| format!("{id}'s sounds"))?;
+        Ok(json!({"id": id, "name": name, "falls": falls, "sounds": sounds,
             "light": {"ambient": light.ambient, "lights": light.lights, "fog": light.fog}, "file": format!("{KIND}/{file}"), "floor": {
             "file": format!("{KIND}/{heights}"), "min": f.min, "step": f.step, "depth": f.depth, "base": f.base,
             "walls": walls, "start": f.start, "high": f.high, "turn": f.turn,
@@ -365,8 +461,8 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
     let sounds = each(ctx.jobs, &banks, |e| bank(game, e, out).with_context(|| e.path.clone()))?;
     ctx.log(&format!("sounds: {}", sounds.iter().sum::<usize>()));
 
-    // (from 64 on: the story's)
-    each(ctx.jobs, game.disc.afs("voice.afs", None)?.get(..32).context("few lines")?, |e| {
+    // (up to 32 the announcer's, then what the fighters say: a script names 0x8000 + its number)
+    each(ctx.jobs, &game.disc.afs("voice.afs", None)?, |e| {
         let d = game.disc.entry(e)?;
         if d.first() != Some(&0x80) {
             return Ok(()); // (numbers without a line)
@@ -414,10 +510,22 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
         })?;
         ctx.log(&format!("music: {}", music.len()));
     }
+    let mut movies = Vec::new();
+    if !skip.contains(&"movies") {
+        let of = |id: &str| FIGHTERS.iter().find(|f| f.0 == id).map(|f| format!("mv_{}.sfd", f.3));
+        let endings = PROFILED.iter().filter(|id| **id != "kte").filter_map(|id| Some((*id, of(id)?)));
+        let all = endings.chain([("opening", "ninja.sfd".into()), ("staff", "mv_st.sfd".into())]);
+        // (one after the other: each is some hundred megabytes)
+        for (id, name) in all {
+            movies.push(movie(game, id, &name, out).with_context(|| format!("movie {name}"))?);
+        }
+        ctx.log(&format!("movies: {}", movies.len()));
+    }
     // last: a pack with a manifest is a whole one
     let manifest = json!({
         "pack": KIND, "format": FORMAT, "source": {"image": src.name(), "release": "USA"}, "common": common,
-        "fighters": fighters, "arenas": arenas, "pictures": pictures, "music": music, "skipped": skip,
+        "fighters": fighters, "arenas": arenas, "pictures": pictures, "music": music, "movies": movies,
+        "skipped": skip,
     });
     ctx.out.write("manifest.json", &serde_json::to_vec(&manifest)?)
 }

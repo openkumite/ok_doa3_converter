@@ -4,35 +4,35 @@ use crate::character::{self as chr, Frame, NBONES};
 use crate::disc::{Disc, Entry, Xbe};
 use crate::gltf::{Gltf, Prim};
 use crate::motion::{self, Motion};
-use crate::stage::{EFFECT, FLAKES, Facing, Floor, Light, Play, SPARK, Stage, Track};
+use crate::stage::{EFFECT, FLAKES, Facing, Floor, Heard, Light, Play, SPARK, Stage, Track};
 use crate::xpr::{self, Material, Object, Texture, Xpr};
 use anyhow::{Context, Result};
 use ok_converter_common::io::DiscFile;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// (file prefix, skeleton, the names of its motion files, its code in the sounds, movies and tag throws). The
+/// (file prefix, skeleton, the names of its motion files, its code in the sounds and movies: Ein has Hayate's voice). The
 /// skeletons are the ones that close each costume's seams.
 pub const FIGHTERS: [(&str, usize, &str, &str); 20] = [
-    ("zac", 0, "zack", "sa"),
+    ("zac", 0, "zack", "kl"),
     ("tin", 1, "tina", "tn"),
-    ("jan", 2, "janlee", "le"),
-    ("kte", 3, "karate", "kt"),
-    ("ryu", 4, "ryu", "ry"),
+    ("jan", 2, "janlee", "lu"),
+    ("kte", 3, "karate", "ni"),
+    ("ryu", 4, "ryu", "km"),
     ("kas", 5, "kasumi", "ks"),
-    ("gen", 6, "genfu", "gy"),
+    ("gen", 6, "genfu", "fa"),
     ("hik", 7, "hika", "hi"),
-    ("bay", 8, "bayman", "kl"),
+    ("bay", 8, "bayman", "gy"),
     ("bas", 9, "bass", "ba"),
     ("nin", 11, "ninja", "ni"),
-    ("lei", 12, "leifan", "fa"),
+    ("lei", 12, "leifan", "le"),
     ("aya", 13, "ayane", "ay"),
     ("kor", 14, "koryu", "ko"),
     ("bni", 18, "bosnin", "bn"),
     ("sui", 19, "suiken", "su"),
     ("gok", 20, "gokei", "go"),
     ("chi", 23, "child", ""),
-    ("sam", 24, "sambo", "km"),
+    ("sam", 24, "sambo", "sa"),
     ("tng", 17, "tengu", ""),
 ];
 
@@ -511,6 +511,13 @@ pub fn floor(game: &Game, e: &Entry, part: u32, effects: &[u8]) -> Result<(Floor
     let floor = stage.floor()?;
     let light = stage.light(SETTLE, [floor.start[0], floor.high + 1., floor.start[1]])?;
     Ok((floor, light))
+}
+
+/// What is heard in a part of a stage in `count` frames; `clips`: how many each of its own bank lasts.
+pub fn sounds(game: &Game, e: &Entry, part: u32, effects: &[u8], clips: Vec<u32>, count: usize) -> Result<Vec<Heard>> {
+    let id = stem(&e.path).trim_start_matches("stg");
+    let dat = game.read(&format!("dat/stage/stage{id}/s{id}_dat.bin"))?;
+    Stage::load(&game.exe, plays(id, part)?[0], &game.disc.entry(e)?, &dat, effects)?.sounds(clips, count)
 }
 
 /// The texture coordinates of the objects' vertices, lit and pre-lit.

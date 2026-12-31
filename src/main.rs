@@ -29,7 +29,7 @@ enum Cmd {
         disc: PathBuf,
         #[arg(short, long, default_value = "pack")]
         out: PathBuf,
-        /// Parts to leave out: music
+        /// Parts to leave out: music, movies
         #[arg(long, value_delimiter = ',')]
         skip: Vec<String>,
     },
