@@ -136,7 +136,7 @@ fn stages(game: &Game, out: &Out) -> Result<()> {
         out.note(
             id,
             (|| {
-                let (glb, meta) = stage(game, e, 0, &effects, &sprites)?;
+                let crate::convert::Staged { glb, meta, .. } = stage(game, e, 0, &effects, &sprites)?;
                 let rel = format!("models/stage/{id}.glb");
                 out.write(&rel, &glb)?;
                 out.add("stage", "stage", id, &rel, meta);

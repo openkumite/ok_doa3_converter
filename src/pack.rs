@@ -16,7 +16,7 @@
 //!                           "music": [{"name", "file", "loop" ([from, to] in seconds, or null)}],
 //!                           "movies": [{"id" (whose ending, `PROFILED`; "opening", "staff"), "file", "seconds"}]}
 //! assets/doa3/fighters/ID.glb   a costume, without motions
-//! assets/doa3/motions/NAME.mot  as on the disc
+//! assets/doa3/motions/NAME.mot  as on the disc; t_A_B.mot: for A's empty numbers, with partner B (`motion::table`)
 //! assets/doa3/arenas/ID.glb, ID.floor (heights, u16: see `stage::Floor`), ID.blind (bits: see `sight::Blind`)
 //! assets/doa3/pictures/NAME.png
 //! assets/doa3/sounds/BANK_NNN.flac, line_NNN.flac (the announcer, what the fighters say)
@@ -27,7 +27,7 @@
 
 use crate::convert::{self, FIGHTERS, Game, STAGES, stem};
 use crate::disc::{Entry, Xbe, u16le, u32le};
-use crate::{character, fight, mpeg, sight, xpr};
+use crate::{character, fight, motion, mpeg, sight, xpr};
 use anyhow::{Context, Result, anyhow, ensure};
 use ok_converter_common::io::{Ctx, DiscFile, Sub, Vfs};
 use ok_converter_common::psx::{Pcm, flac};
@@ -89,20 +89,24 @@ const PROFILED: [&str; 17] = [
 
 /// Places below others, drawn from the same files: id, name, stage, its part. (Lorelei's 1 and 2 are narrow ledges on
 /// the way down)
-const LOWER: [(&str, &str, &str, u32); 5] = [
+const LOWER: [(&str, &str, &str, u32); 6] = [
     ("cas3", "Lorelei (Courtyard)", "cas", 3),
     ("cas4", "Lorelei (Hall)", "cas", 4),
     ("hon1", "DOATEC HK (Laboratory)", "hon", 1),
     ("hl21", "Lost World (Lower)", "hl2", 1),
     ("hl22", "Lost World (Falls)", "hl2", 2),
+    ("jc32", "Azuchi (Statues)", "jc3", 2),
 ];
 /// Who goes over an edge falls from .. to one of .. and loses so much (0x2036A8, 0xA59F0).
-const FALLS: [(&str, &[&str], u32); 5] = [
+const FALLS: [(&str, &[&str], u32); 7] = [
     ("cas", &["cas3"], 30),
     ("cas3", &["cas4"], 40),
     ("hon", &["hon1", "hn2"], 50),
     ("hil", &["hl21", "hl22"], 40),
     ("jc2", &["jc3"], 30),
+    // (from roof to roof: 0xD3BCD)
+    ("jc3", &["jc32"], 30),
+    ("jc32", &["jc3"], 30),
 ];
 
 fn profile(exe: &Xbe, id: &str) -> Result<Vec<String>> {
@@ -359,6 +363,29 @@ fn ambience(game: &Game, e: &Entry, part: u32, effects: &[u8], out: &dyn Vfs) ->
     Ok(all)
 }
 
+/// What stands in an arena by itself, and what becomes of it when somebody is thrown at it.
+fn things(game: &Game, id: &str, all: &[convert::Smash], out: &dyn Vfs) -> Result<Vec<serde_json::Value>> {
+    let own = game.read(&format!("sound/env_se/env_{id}.wva"));
+    let one = |s: &convert::Smash| {
+        let mut heard = vec![];
+        for h in &s.heard {
+            let Ok(d) = &own else { break };
+            let i = h.clip as usize;
+            if i >= u32le(d, 0) as usize || u32le(d, 4 + 4 * i) == 0 {
+                continue;
+            }
+            let file = format!("sounds/thing_{id}_{i:03}.flac");
+            out.write(&file, &flac(&clip(d, u32le(d, 4 + 4 * i) as usize)?)?)?;
+            heard.push(json!([format!("{KIND}/{file}"), h.volume.clamp(0., 1.), h.tick]));
+        }
+        let t = s.thing;
+        Ok(
+            json!({"kind": t.kind as u8, "at": t.at, "radius": t.radius, "high": t.high, "breaks": s.breaks, "pieces": s.pieces, "sounds": heard}),
+        )
+    };
+    all.iter().map(one).collect()
+}
+
 /// Whether a fighter's model is one of the costumes to fight in.
 fn wears(file: &str) -> bool {
     // (kas10 is no costume: an undressed figure of a scene of the story)
@@ -399,7 +426,8 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
     let sprites = xpr::parse(&effects)?;
     // (each takes up to 400 MB)
     let arenas = each(ctx.jobs.min(4), &stages, |&(e, id, name, part)| {
-        let (glb, meta) = convert::stage(game, e, part, &effects, &sprites).with_context(|| id.to_string())?;
+        let staged = convert::stage(game, e, part, &effects, &sprites).with_context(|| id.to_string())?;
+        let (glb, meta) = (staged.glb, staged.meta);
         let file = format!("arenas/{id}.glb");
         out.write(&file, &glb)?;
         let (mut f, light) = convert::floor(game, e, part, &effects).with_context(|| id.to_string())?;
@@ -414,8 +442,14 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
         let walls: Vec<_> = f.walls.iter().map(|(w, kind)| json!([w[0], w[1], w[2], w[3], kind])).collect();
         let falls = FALLS.iter().find(|f| f.0 == id).map(|f| json!({"to": f.1, "damage": f.2}));
         ctx.log(&format!("arena {id}: {}", meta["triangles"]));
+        let pieces = format!("arenas/{id}.pieces.glb");
+        if let Some(glb) = &staged.pieces {
+            out.write(&pieces, glb)?;
+        }
+        let pieces = staged.pieces.is_some().then(|| format!("{KIND}/{pieces}"));
+        let things = things(game, id, &staged.things, out).with_context(|| format!("{id}'s things"))?;
         let sounds = ambience(game, e, part, &effects, out).with_context(|| format!("{id}'s sounds"))?;
-        Ok(json!({"id": id, "name": name, "falls": falls, "sounds": sounds,
+        Ok(json!({"id": id, "name": name, "falls": falls, "sounds": sounds, "things": things, "pieces": pieces,
             "light": {"ambient": light.ambient, "lights": light.lights, "fog": light.fog}, "file": format!("{KIND}/{file}"), "floor": {
             "file": format!("{KIND}/{heights}"), "min": f.min, "step": f.step, "depth": f.depth, "base": f.base,
             "walls": walls, "start": f.start, "high": f.high, "turn": f.turn,
@@ -445,6 +479,20 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
             let (weight, song, cries) = fight::person(&game.exe, skeleton)?;
             (json!(weight), json!(song), json!(cries))
         };
+        v["walled"] = json!(fight::walled(&game.exe, skeleton)?);
+        let mut paired = Vec::new();
+        for p in fight::paired(&game.exe, skeleton)? {
+            let with = p.with.and_then(|w| FIGHTERS.iter().find(|f| f.1 == w)).map(|f| f.0);
+            let file = p.file.as_deref().map(motions).transpose()?;
+            paired.push(json!({"from": p.from, "with": with, "act": p.act, "mate": p.mate, "apart": p.apart,
+                "motions": file, "then": p.then}));
+        }
+        v["paired"] = json!(paired);
+        let own = game.read(&format!("bin/{file}.mot"))?;
+        let own = motion::table(&own, false);
+        // (an empty slot points at the first motion)
+        let there = |n: u64| own.get(n as usize).is_some_and(|m| n == 0 || m.1 != own[0].1);
+        v["aid"] = json!(fight::aid(&game.exe, skeleton, &v, there)?);
         v["head"] = json!(fight::head(&game.exe, skeleton)?);
         v["profile"] = json!(profile(&game.exe, id)?);
         v["skeleton"] = json!(character::skeleton(&game.exe, skeleton)?);
