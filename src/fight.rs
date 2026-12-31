@@ -5,17 +5,19 @@
 //!   gives the action (the matcher: 0x1E490, its ops' jump table: 0x1E9B0).
 //! - [2] attacks, 0x24 bytes: 10 reactions (standing: hit, from behind, guarded, counter hit, the same from behind; then
 //!   the same for the crouching), 2 for one in the air, i16 how it is held (0 high P, 1 high K, 2 mid P, 3 mid K, 4 low P,
-//!   5 low K, below 0 not), u8 level (its low 2 bits: 1 high, 2 mid, 3 low), u16 +0x1c the action that follows a hit,
+//!   5 low K, below 0 not), u8 level (its low 2 bits: 1 high, 2 mid, 3 low; the rest the side it comes from: 0 neither,
+//!   1 and 2 the two), u16 +0x1c the action that follows a hit,
 //!   i8 +0x1f and +0x20 how many ticks before the attacker the other is free (guarded, hit), u8 +0x21 which list of
 //!   turns a launch gets (0x32F9D0), damage in the last byte.
 //! - [3] per hold and way to stand 6 actions, one for each kind of attack; [32] per grab 19 numbers, the actions first.
 //! - [4] attacks on one who is down, 0x20 bytes: +4 the damages up to 0xFF, +0x18 the victim's 2 actions.
 //! - [6] throws, [7] holds, 0x18 bytes: f32 how far apart the two stand, u8 +4 and +5, +8 the damages up to 0xFF.
 //! - [8] reactions 0..0x1E and from 0x2AB on, 16 bytes: u16 move, u8 +3 its state (7 guard, 8 hit, 9 fall), u8 +4
-//!   ticks (0xFF: as long as the motion), u8 +0xc launch (0x32F068, 0xFF: none); the executable has those between.
+//!   ticks (0xFF: as long as the motion), u32 +8 whether the side of the blow mirrors it, u8 +0xc launch (0x32F068, 0xFF: none); the executable has those between.
 //! - [13] hit spheres, [19] parts that hit: (bone, 1, sphere) up to 0xFF.
 //! - [20] per action 6 u16: ticks before the hit, of the hit, after it, .., .., the last of turning to the other
-//! - [21] per move its script: 5 words, then ops (`LENGTH`): 1 waits for a frame, 3 is a sound, 4 / 0x21 starts the hit
+//! - [21] per move its script: which motion it plays and from which frame (`begins`: many moves borrow another's), then
+//!   ops (`length`): 1 waits for a frame, 3 is a sound, 4 / 0x21 starts the hit
 //!   with a list of [19], 5 ends it, `KEPT`: others the fight needs.
 
 use crate::disc::{Xbe, f32le, u16le, u32le};
@@ -62,7 +64,7 @@ fn args(op: u8) -> Result<usize> {
 fn length(op: u16) -> Option<usize> {
     Some(match op {
         0x4c => 4,
-        0 | 0x2e | 0x41 | 0x45 | 0x4d | 0x53 => 3,
+        0 | 0x2e | 0x41 | 0x45 | 0x4d | 0x53 | 0x65 | 0x6a | 0x7782 => 3,
         1..=3
         | 8
         | 0xa
@@ -86,8 +88,17 @@ fn length(op: u16) -> Option<usize> {
         | 0x51
         | 0x52
         | 0x55..=0x5b
-        | 0x5e => 2,
-        4..=0x5d => 1,
+        | 0x5e
+        | 0x62..=0x64
+        | 0x67
+        | 0x68
+        | 0x6800
+        | 0x6801
+        | 0x6900
+        | 0x6901
+        | 0x7781 => 2,
+        0x1e => return None,
+        4..=0x69 | 0x6666 | 0x6802 | 0x6803 | 0x6902 | 0x6903 => 1,
         _ => return None,
     })
 }
@@ -140,56 +151,106 @@ fn u16s(d: &[u8]) -> Vec<u16> {
     d.as_chunks::<2>().0.iter().map(|w| u16le(w, 0)).collect()
 }
 
-/// A move's hits [[from, before, part]..], sounds [[frame, id]..] and `KEPT` ops [[frame, op, number]..].
-fn script(d: &[u8], mut at: usize) -> Value {
-    let (mut hits, mut more) = (Vec::<[u16; 3]>::new(), Vec::<[u16; 3]>::new());
-    let mut sounds = Vec::<[u16; 2]>::new();
-    let mut frame = 0;
+/// The head of the script at `at`: the motion it plays, the frame it starts from (1: the first), and where its ops are.
+fn begins(d: &[u8], mut at: usize) -> Option<(u16, u16, usize)> {
+    let word = |at: usize| d.get(at..at + 2).map(|w| u16le(w, 0));
+    while matches!(word(at)?, 0x6666 | 0x7777) {
+        at += 2;
+    }
+    match word(at)? {
+        0 => {}
+        // (these stay turned as the motion before them ended)
+        0x1e | 0x69 => at += 2,
+        _ => return None,
+    }
+    Some((word(at + 2)?, word(at + 4)?, at + 6))
+}
+
+/// What a script says: hits [[from, before, part]..], sounds [[frame, id]..] and `KEPT` ops [[frame, op, number]..], and
+/// the motions it plays, [[from frame, motion, what is added to the frame]..]. A script that goes on with another motion
+/// counts its frames anew; here they go on.
+#[derive(Default)]
+struct Script {
+    hits: Vec<[u16; 3]>,
+    sounds: Vec<[u16; 2]>,
+    more: Vec<[u16; 3]>,
+    plays: Vec<(u16, u16, i32)>,
+}
+fn script(d: &[u8], at: usize) -> Script {
+    let mut s = Script::default();
+    let Some((motion, from, mut at)) = begins(d, at) else { return s };
+    s.plays.push((from, motion, 0));
+    // (what is said has a part for the Japanese voices and one for the English)
+    let mut quiet = false;
+    let (mut frame, mut gone) = (0, 0);
     let mut on = None;
-    at += 10;
     while let Some(w) = d.get(at..at + 4) {
         let (op, a) = (u16le(w, 0), u16le(w, 2));
         // (7 and 0xF stop; what the end mark, a new move's head or an unknown op is ends it too)
         let Some(n) = length(op).filter(|_| op != 7 && op != 0xf) else { break };
         match op {
-            1 => frame = a,
-            3 => sounds.push([frame, a]),
+            0 => {
+                let Some(next) = d.get(at + 4..at + 6).map(|w| i32::from(u16le(w, 0))) else { break };
+                let last = s.plays.last().map_or((0, motion, 0), |&p| p);
+                let now = i32::from(frame) + 1;
+                // (one that goes back to where it was is a loop)
+                if a != last.1 || next > now + last.2 {
+                    s.plays.push((frame + 1, a, next - now));
+                    gone = now - next;
+                }
+            }
+            1 => frame = (i32::from(a) + gone).clamp(0, 0xffff) as u16,
+            3 | 0x3f | 0x58 if quiet => {}
+            3 => s.sounds.push([frame, a]),
+            0x6900 | 0x6901 => quiet = (op == 0x6900) != (a == 0),
+            0x6902 => quiet = false,
+            0x6903 => quiet = !quiet,
             4 => on = Some((frame, 1)),
             0x21 => on = Some((frame, a)),
-            5 => hits.extend(on.take().map(|(from, part)| [from, frame, part])),
-            _ if KEPT.contains(&op) => more.push([frame, op, if n > 1 { a } else { 0 }]),
+            5 => s.hits.extend(on.take().map(|(from, part)| [from, frame, part])),
+            _ if KEPT.contains(&op) => s.more.push([frame, op, if n > 1 { a } else { 0 }]),
             _ => {}
         }
         at += 2 * n;
     }
-    json!([hits, sounds, more])
+    s
 }
 
-/// Per move that has one its script.
-fn scripts(d: &[u8], table: usize) -> Result<Value> {
+/// Per move that has one its script: "moves", what happens when; "heads", what is played, where that is not just the
+/// motion of the same number. `own`: added to the numbers of the file's own motions.
+fn scripts(d: &[u8], table: usize, own: u16) -> Result<[Value; 2]> {
     ensure!(table + 4096 <= d.len(), "a short list of scripts");
-    let all = (0..1024).map(|i| u32le(d, table + 4 * i) as usize).enumerate().filter(|p| p.1 != 0);
-    Ok(all
-        .map(|(i, p)| (i.to_string(), script(d, p)))
-        .filter(|v| v.1 != json!([[], [], []]))
-        .collect::<serde_json::Map<_, _>>()
-        .into())
+    let all = (0..1024u16).map(|i| (i, u32le(d, table + 4 * usize::from(i)) as usize)).filter(|p| p.1 != 0);
+    let (mut moves, mut heads) = (serde_json::Map::new(), serde_json::Map::new());
+    for (i, p) in all {
+        let mut s = script(d, p);
+        if !(s.hits.is_empty() && s.sounds.is_empty() && s.more.is_empty()) {
+            moves.insert(i.to_string(), json!([s.hits, s.sounds, s.more]));
+        }
+        // (the loops that begin with their second frame are left alone)
+        if s.plays.len() > 1 || s.plays.first().is_some_and(|p| p.1 != i || p.0 > 2) {
+            s.plays.iter_mut().filter(|p| p.1 < 0x400).for_each(|p| p.1 |= own);
+            heads.insert(i.to_string(), json!(s.plays));
+        }
+    }
+    Ok([moves.into(), heads.into()])
 }
 
 fn reactions(r: &[&[u8]]) -> Vec<Value> {
-    r.iter().map(|r| json!([u16le(r, 0), r[3], r[4], r[0xc]])).collect()
+    r.iter().map(|r| json!([u16le(r, 0), r[3], r[4], r[0xc], u32le(r, 8) != 0])).collect()
 }
 
 /// The reactions every fighter shares, from 0x1E on, and the common moves' scripts (`anime_cm.bin`: its offset 0).
 pub fn common(exe: &Xbe, anime: &[u8]) -> Result<Value> {
     let d = exe.at(REACTIONS)?.get(..16 * (OWN - FIRST)).context("the reactions end early")?;
     let table = u32le(anime.get(..4).context("no common scripts")?, 0) as usize;
+    let [moves, heads] = scripts(anime, table, 0x2000)?;
     let some = |at: u32, n: usize| exe.at(at)?.get(..n).context("the launches end early");
     let launch = |r: &[u8; 12]| json!([u32le(r, 0) as i32, f32le(r, 4), r[8]]);
     let gravity = |r: &[u8; 16]| [0, 4, 8, 12].map(|o| f32le(r, o));
     Ok(json!({
         "reactions": reactions(&d.as_chunks::<16>().0.iter().map(|r| &r[..]).collect::<Vec<_>>()),
-        "moves": scripts(anime, table)?,
+        "moves": moves, "heads": heads,
         "launches": some(LAUNCHES, 170 * 12)?.as_chunks().0.iter().map(launch).collect::<Vec<_>>(),
         "gravities": some(GRAVITIES, 5 * 16)?.as_chunks().0.iter().map(gravity).collect::<Vec<_>>(),
     }))
@@ -312,7 +373,7 @@ pub fn aid(exe: &Xbe, who: usize, v: &Value, there: impl Fn(u64) -> bool) -> Res
     }
     let action = |n: usize, k: usize| v["actions"][n][k].as_u64().unwrap_or(0);
     let script = |n: usize| &v["moves"][action(n, 0).to_string()];
-    // (the disc has its numbers, but not its motions: most are the same as one of the fighter's other throws)
+    // (where the disc has its numbers, but not its motions, it is the same as one of the fighter's other throws)
     let count = v["actions"].as_array().map_or(0, Vec::len);
     let same = |&n: &usize| {
         n != throw
@@ -322,7 +383,8 @@ pub fn aid(exe: &Xbe, who: usize, v: &Value, there: impl Fn(u64) -> bool) -> Res
             && !script(n + 1).is_null()
             && script(n + 1) == script(throw + 1)
     };
-    let looks = (0..count.saturating_sub(1)).find(same).unwrap_or(PLAIN_THROW);
+    let own = Some(throw).filter(|&n| there(action(n, 0)) && there(action(n + 1, 0)));
+    let looks = own.or_else(|| (0..count.saturating_sub(1)).find(same)).unwrap_or(PLAIN_THROW);
     Ok(Some((f32le(r, 4), looks, action(throw, 3))))
 }
 /// The state of an action that throws, and the throw everybody has.
@@ -369,7 +431,7 @@ pub fn fighter(d: &[u8]) -> Result<Value> {
         .records(2, 0x24)?
         .iter()
         .map(|r| {
-            json!({"reactions": u16s(&r[..24]), "hold": u16le(r, 0x18) as i16, "level": r[0x1a] & 3, "damage": r[0x23],
+            json!({"reactions": u16s(&r[..24]), "hold": u16le(r, 0x18) as i16, "level": r[0x1a] & 3, "side": r[0x1a] >> 2, "damage": r[0x23],
             "next": u16le(r, 0x1c), "less": [r[0x1f] as i8, r[0x20] as i8], "turns": r[0x21]})
         })
         .collect();
@@ -392,6 +454,7 @@ pub fn fighter(d: &[u8]) -> Result<Value> {
         let list = b.list(u32le(p, 0) as usize);
         parts.push(list.as_chunks::<3>().0.iter().map(|t| [t[0], t[2]]).collect::<Vec<_>>());
     }
+    let [moves, heads] = scripts(d, b.heads[21], 0)?;
     Ok(json!({
         "actions": actions, "sets": sets, "attacks": attacks, "throws": pairs(6)?, "holds": pairs(7)?, "stomps": stomps,
         "held": b.records(3, 12)?.into_iter().map(u16s).collect::<Vec<_>>(),
@@ -399,7 +462,7 @@ pub fn fighter(d: &[u8]) -> Result<Value> {
         "reactions": reactions(&b.records(8, 16)?),
         "spheres": spheres, "parts": parts,
         "frames": b.records(20, 12)?.iter().map(|r| u16s(r)).collect::<Vec<_>>(),
-        "moves": scripts(d, b.heads[21])?,
+        "moves": moves, "heads": heads,
     }))
 }
 
@@ -421,7 +484,25 @@ mod tests {
     fn scripts_give_hits_and_sounds() {
         let words =
             [0u16, 0x33, 1, 2, 10, 0x22, 0, 1, 9, 0x21, 3, 3, 0x14, 1, 11, 5, 0x39, 0x13, 0x45, 0, 10, 0xffff, 0];
-        let d: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        assert_eq!(script(&d, 0), json!([[[9, 11, 3]], [[9, 0x14]], [[0, 0x22, 0], [11, 0x39, 0], [11, 0x13, 0]]]));
+        let s = script(&bytes(&words), 0);
+        assert_eq!((s.hits, s.sounds), (vec![[9, 11, 3]], vec![[9, 0x14]]));
+        assert_eq!(s.more, [[0, 0x22, 0], [11, 0x39, 0], [11, 0x13, 0]]);
+        assert_eq!(s.plays, [(1, 0x33, 0)]);
+    }
+
+    #[test]
+    fn a_script_names_its_motions_and_only_one_voice_speaks() {
+        let words = [
+            0x7777, 0x1e, 0, 0x1c8, 81, 2, 10, 0x6900, 0, 3, 0x1513, 0x14, 12, 0x6903, 3, 0x1504, 0x6902, 0x5f, 1, 90,
+            0x51, 2, 0, 0x55, 1, 1, 4, 0x51, 3, 0, 0x55, 1, 1, 6, 0x51, 4, 0xffff, 0,
+        ];
+        let s = script(&bytes(&words), 0);
+        // (the second motion's fourth frame, and its loop is not followed)
+        assert_eq!((s.sounds, s.more), (vec![[0, 0x1513]], vec![[90, 0x51, 2], [94, 0x51, 3], [96, 0x51, 4]]));
+        assert_eq!(s.plays, [(81, 0x1c8, 0), (91, 0x55, -90)]);
+    }
+
+    fn bytes(words: &[u16]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
     }
 }

@@ -491,7 +491,11 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
         let own = game.read(&format!("bin/{file}.mot"))?;
         let own = motion::table(&own, false);
         // (an empty slot points at the first motion)
-        let there = |n: u64| own.get(n as usize).is_some_and(|m| n == 0 || m.1 != own[0].1);
+        let heads = v["heads"].clone();
+        let there = |n: u64| {
+            let n = heads[n.to_string()][0][1].as_u64().unwrap_or(n);
+            own.get(n as usize).is_some_and(|m| n == 0 || m.1 != own[0].1)
+        };
         v["aid"] = json!(fight::aid(&game.exe, skeleton, &v, there)?);
         v["head"] = json!(fight::head(&game.exe, skeleton)?);
         v["profile"] = json!(profile(&game.exe, id)?);
