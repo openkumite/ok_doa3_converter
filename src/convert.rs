@@ -4,7 +4,9 @@ use crate::character::{self as chr, Frame, NBONES};
 use crate::disc::{Disc, Entry, Xbe};
 use crate::gltf::{Gltf, Prim};
 use crate::motion::{self, Motion};
-use crate::stage::{EFFECT, FLAKES, Facing, Floor, Heard, Light, Play, SPARK, Stage, Track};
+use crate::stage::{
+    Drawn, EFFECT, FLAKES, Facing, Floor, Heard, Kind, Light, Play, SPARK, Stage, Thing, Track, follow,
+};
 use crate::xpr::{self, Material, Object, Texture, Xpr};
 use anyhow::{Context, Result};
 use ok_converter_common::io::DiscFile;
@@ -456,6 +458,13 @@ struct Life {
     facing: BTreeMap<usize, Facing>,
     /// a cutscene, with sprites on its lens
     scene: bool,
+    /// how many of the tracks' frames turn into the ones before the others, and how many the others are
+    over: usize,
+    count: usize,
+    /// of tracks that end when a thing breaks, its number
+    breaks: BTreeMap<usize, usize>,
+    /// a set of pieces: its number
+    set: Option<usize>,
 }
 
 /// The snow's picture on its stage.
@@ -484,7 +493,16 @@ fn number(id: &str) -> Result<Play> {
 /// Runs a stage's code: what it draws, and into the materials how it moves their textures.
 fn life(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8], x: &mut Xpr) -> Result<Life> {
     let dat = game.read(&format!("dat/stage/stage{id}/s{id}_dat.bin"))?;
-    let mut life = Life { tracks: vec![], flakes: vec![], facing: BTreeMap::new(), scene: false };
+    let mut life = Life {
+        tracks: vec![],
+        flakes: vec![],
+        facing: BTreeMap::new(),
+        scene: false,
+        over: LOOP,
+        count: LIFE,
+        breaks: BTreeMap::new(),
+        set: None,
+    };
     for play in plays(id, part)? {
         let load = || Stage::load(&game.exe, play, file, &dat, effects);
         for (object, how) in Stage::facing([load()?, load()?, load()?, load()?], SETTLE + LOOP + LIFE)? {
@@ -518,6 +536,225 @@ pub fn sounds(game: &Game, e: &Entry, part: u32, effects: &[u8], clips: Vec<u32>
     let id = stem(&e.path).trim_start_matches("stg");
     let dat = game.read(&format!("dat/stage/stage{id}/s{id}_dat.bin"))?;
     Stage::load(&game.exe, plays(id, part)?[0], &game.disc.entry(e)?, &dat, effects)?.sounds(clips, count)
+}
+
+/// How long what breaks is followed, in frames.
+const PIECES: usize = 300;
+
+/// What becomes of a thing that somebody is thrown at.
+pub struct Smash {
+    pub thing: Thing,
+    /// It is no more after that; others only shed leaves or snow.
+    pub breaks: bool,
+    /// Which of the sets of pieces it leaves, and how far from their place they are here (x, z).
+    pub pieces: Option<(usize, [f32; 2])>,
+    /// (`tick`: after the blow)
+    pub heard: Vec<Heard>,
+}
+
+fn same(a: &Drawn, b: &Drawn) -> bool {
+    a.object == b.object && a.matrix.iter().zip(&b.matrix).all(|(a, b)| (a - b).abs() < 1e-3)
+}
+
+/// Of the draws `now` those that are not in `plain` too: of objects drawn there as well only as many as are more, the
+/// nearest to the thing.
+fn surplus(now: Vec<Drawn>, plain: &[Drawn], at: [f32; 2]) -> Vec<Drawn> {
+    let mut left: Vec<&Drawn> = plain.iter().collect();
+    let mut more: BTreeMap<usize, Vec<Drawn>> = BTreeMap::new();
+    for d in now {
+        match left.iter().position(|p| same(p, &d)) {
+            Some(i) => drop(left.swap_remove(i)),
+            None => more.entry(d.object).or_default().push(d),
+        }
+    }
+    let mut out = vec![];
+    for (object, mut all) in more {
+        let fewer = left.iter().filter(|p| p.object == object).count();
+        let far = |d: &Drawn| (d.matrix[12] - at[0]).hypot(d.matrix[14] - at[1]);
+        if fewer > 0 {
+            all.sort_by(|a, b| far(a).total_cmp(&far(b)));
+            all.truncate(all.len().saturating_sub(fewer));
+        }
+        out.append(&mut all);
+    }
+    out
+}
+
+/// The things of a stage: what becomes of each, the sets of pieces they leave, and the draws that end with them.
+type Smashes = (Vec<Smash>, Vec<Vec<Track>>, Vec<(usize, Drawn)>);
+fn smashes(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8]) -> Result<Smashes> {
+    /// So many frames tell whether two of those that only shed something are alike.
+    const LIKE: usize = 40;
+    let dat = game.read(&format!("dat/stage/stage{id}/s{id}_dat.bin"))?;
+    let mut stage = Stage::load(&game.exe, plays(id, part)?[0], file, &dat, effects)?;
+    let floor = stage.floor()?;
+    let start = floor.start;
+    stage.frames(SETTLE)?;
+    let mut all = stage.things()?;
+    all.extend(stage.panels()?);
+    let (mut out, mut sets, mut ends) = (vec![], vec![], vec![]);
+    for tracks in debris(game, id, part, file, effects, &floor)? {
+        let thing = Thing { kind: Kind::Debris, at: start, radius: 0., high: 0. };
+        out.push(Smash { thing, breaks: false, pieces: Some((sets.len(), [0.; 2])), heard: vec![] });
+        sets.push(tracks);
+    }
+    if all.is_empty() {
+        return Ok((out, sets, ends));
+    }
+    stage.listen();
+    let mut calm = stage.clone();
+    let plain = calm.frames(PIECES)?;
+    let usual = calm.listen();
+    let common: BTreeSet<usize> = plain.iter().flatten().map(|d| d.object).collect();
+    // of each set: where it was, and what was drawn in the first frames
+    let mut kinds: Vec<([f32; 2], Vec<Vec<usize>>)> = vec![([0.; 2], vec![]); sets.len()];
+    // of each that breaks: its thing, its set, and its own pieces at first
+    let mut twins: Vec<(Thing, usize, Vec<Drawn>)> = vec![];
+    for (i, thing) in all.into_iter().enumerate() {
+        let mut s = stage.clone();
+        let breaks = if thing.kind == Kind::Panel {
+            s.fall(thing.at)?;
+            true
+        } else {
+            s.smash(i, thing.at, start)?;
+            s.broken(i)?
+        };
+        let (mut frames, mut own, mut twin) = (Vec::<Vec<Drawn>>::new(), Vec::<Drawn>::new(), None);
+        for (n, p) in plain.iter().enumerate() {
+            if n == 1 && breaks {
+                own = frames[0].iter().filter(|d| d.object < EFFECT && !common.contains(&d.object)).cloned().collect();
+                twin = twins.iter().find(|t| !own.is_empty() && alike((&t.0, &t.2), (&thing, &own))).map(|t| t.1);
+            }
+            // (its twin's pieces will do, once it is known what went with it)
+            if n == 2 && twin.is_some() || n == LIKE && !breaks && kinds.iter().any(|k| k.1 == objects(&frames)) {
+                break;
+            }
+            // (it falls out of the picture)
+            if thing.kind == Kind::Panel && n >= 75 {
+                frames.push(vec![]);
+                continue;
+            }
+            let now = s.frame()?;
+            if breaks && n == 1 {
+                let lost = |d: &&Drawn| !now.iter().any(|n| same(n, d)) && plain[2].iter().any(|n| same(n, d));
+                ends.extend(p.iter().filter(lost).map(|d| (i, d.clone())));
+            }
+            frames.push(surplus(now, p, thing.at));
+        }
+        let mut heard: Vec<Heard> = vec![];
+        for h in s.listen() {
+            // (later it is a gull, or the wind)
+            let now = h.tick < SETTLE as u32 + 10;
+            if now && h.volume > 0. && !usual.contains(&h) && !heard.iter().any(|o| o.clip == h.clip) {
+                heard.push(Heard { tick: h.tick.saturating_sub(SETTLE as u32 - 1), ..h });
+            }
+        }
+        let first = objects(&frames[..LIKE.min(frames.len())]);
+        let pieces = if frames.iter().all(Vec::is_empty) {
+            None
+        } else if let Some(k) = twin.or_else(|| kinds.iter().position(|k| !breaks && k.1 == first)) {
+            Some((k, [thing.at[0] - kinds[k].0[0], thing.at[1] - kinds[k].0[1]]))
+        } else {
+            // what the stage has anyhow, only at another time now, is not of it
+            let of_it = |t: &Track| {
+                let Some((n, d)) = t.keys.iter().enumerate().find_map(|(n, k)| Some((n, k.as_ref()?))) else {
+                    return false;
+                };
+                let near = (d.matrix[12] - thing.at[0]).hypot(d.matrix[14] - thing.at[1]) < thing.radius + 4.;
+                !common.contains(&t.object) || (near && (n < 10 || t.object == SPARK))
+            };
+            sets.push(follow(frames).into_iter().filter(of_it).collect());
+            kinds.push((thing.at, first));
+            if breaks {
+                twins.push((thing, sets.len() - 1, own));
+            }
+            Some((sets.len() - 1, [0.; 2]))
+        };
+        out.push(Smash { thing, breaks, pieces, heard });
+    }
+    Ok((out, sets, ends))
+}
+
+/// Where one falls to from another stage, and in which part of it things may come down too.
+const LANDINGS: [(&str, u32); 7] = [("cas", 3), ("cas", 4), ("hon", 1), ("hn2", 0), ("hl2", 1), ("hl2", 2), ("jc3", 0)];
+
+/// What is in a stage only for those who fall into it: what stands there, and what comes down with them (moved so that
+/// it does where a fight starts, for it is there that they land here).
+fn debris(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8], floor: &Floor) -> Result<Vec<Vec<Track>>> {
+    /// So many frames before it is on the floor it is seen first.
+    const AHEAD: usize = 45;
+    if !LANDINGS.contains(&(id, part)) {
+        return Ok(vec![]);
+    }
+    let dat = game.read(&format!("dat/stage/stage{id}/s{id}_dat.bin"))?;
+    let play = plays(id, part)?[0];
+    let load = |fell| Stage::load(&game.exe, Play { fell, ..play }, file, &dat, effects);
+    let (mut fell, mut calm) = (load(true)?, load(false)?);
+    let mut frames = vec![];
+    for _ in 0..PIECES {
+        frames.push(surplus(fell.frame()?, &calm.frame()?, floor.start));
+    }
+    let (mut stands, mut falls) = (vec![], vec![]);
+    for mut t in follow(frames) {
+        let down = t.keys.iter().position(|k| k.as_ref().is_some_and(|k| k.matrix[13] < floor.high));
+        let first = t.keys.iter().flatten().next();
+        if t.keys.iter().flatten().count() + 10 > PIECES
+            && t.keys.iter().flatten().all(|k| first.is_some_and(|f| same(f, k)))
+        {
+            stands.push(t);
+        } else if let Some(n) = down.filter(|&n| n > 0) {
+            // (nothing is seen below the floor)
+            t.keys[n + 1..].fill(None);
+            falls.push((n, t));
+        }
+    }
+    let mut all = vec![];
+    if !stands.is_empty() {
+        all.push(stands);
+    }
+    if !falls.is_empty() {
+        let count = falls.len() as f32;
+        let skip = (falls.iter().map(|f| f.0).sum::<usize>() / falls.len()).saturating_sub(AHEAD);
+        let at = |k: usize| falls.iter().filter_map(|(n, t)| Some(t.keys[*n].as_ref()?.matrix[k])).sum::<f32>() / count;
+        let by = [floor.start[0] - at(12), floor.start[1] - at(14)];
+        let mut tracks: Vec<Track> = falls.into_iter().map(|f| f.1).collect();
+        for t in &mut tracks {
+            t.keys.drain(..skip);
+            t.keys.resize(PIECES, None);
+            for k in t.keys.iter_mut().flatten() {
+                k.matrix[12] += by[0];
+                k.matrix[14] += by[1];
+            }
+        }
+        tracks.retain(|t| t.keys.iter().any(Option::is_some));
+        all.push(tracks);
+    }
+    Ok(all)
+}
+
+/// Whether two things are the same in two places, by their first pieces.
+fn alike(a: (&Thing, &[Drawn]), b: (&Thing, &[Drawn])) -> bool {
+    let by = [b.0.at[0] - a.0.at[0], b.0.at[1] - a.0.at[1]];
+    let there = |d: &Drawn| {
+        let mut d = d.clone();
+        d.matrix[12] += by[0];
+        d.matrix[14] += by[1];
+        d
+    };
+    let close = |a: &Drawn, b: &Drawn| {
+        a.object == b.object && a.matrix.iter().zip(&b.matrix).all(|(a, b)| (a - b).abs() < 0.03)
+    };
+    a.1.len() == b.1.len() && a.1.iter().map(there).all(|a| b.1.iter().any(|b| close(&a, b)))
+}
+
+/// The objects drawn in each frame, in order.
+fn objects(frames: &[Vec<Drawn>]) -> Vec<Vec<usize>> {
+    let one = |f: &Vec<Drawn>| {
+        let mut all: Vec<usize> = f.iter().map(|d| d.object).collect();
+        all.sort_unstable();
+        all
+    };
+    frames.iter().map(one).collect()
 }
 
 /// The texture coordinates of the objects' vertices, lit and pre-lit.
@@ -582,6 +819,17 @@ struct Source<'a> {
     pictures: HashMap<usize, usize>,
 }
 
+fn animate(g: &mut Gltf, name: &str, times: &[f32], channels: Vec<(usize, &str, Vec<Vec<f32>>)>, hows: Vec<&str>) {
+    if channels.is_empty() {
+        return;
+    }
+    g.add_animation(name, times, channels);
+    if let Some(Value::Array(all)) = g.animations.last_mut().map(|a| &mut a["samplers"]) {
+        let before = all.len() - hows.len();
+        all[before..].iter_mut().zip(hows).for_each(|(s, how)| s["interpolation"] = json!(how));
+    }
+}
+
 /// The things a stage draws as nodes: still ones, and moving ones with their animation; how many move.
 fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize> {
     let mut points: [Option<usize>; 2] = [None; 2];
@@ -589,7 +837,7 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
     let mut moves = [Vec::new(), Vec::new()];
     let mut moving = 0;
     const STEP: usize = 2;
-    for t in &life.tracks {
+    for (number, t) in life.tracks.iter().enumerate() {
         // (lens flares and flashes: where the game's own camera puts them)
         if !life.scene && life.facing.get(&t.object).and_then(|f| f.ahead).is_some_and(|far| far < 1.0) {
             continue;
@@ -613,8 +861,8 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
             let Some(mesh) = sources[of].meshes.get(i).copied().flatten() else { continue };
             (format!("{}{i:03}", ["object", "effect"][of]), mesh)
         };
-        let gone = t.keys[LOOP..].iter().any(Option::is_none);
-        let Some(first) = t.keys[LOOP..].iter().flatten().next() else { continue };
+        let gone = t.keys[life.over..].iter().any(Option::is_none);
+        let Some(first) = t.keys[life.over..].iter().flatten().next() else { continue };
 
         // which pictures its own ones turn into
         let mut extras = json!({});
@@ -626,7 +874,7 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
                 };
                 let mut last = own;
                 let mut now = Vec::new();
-                for d in t.keys[LOOP..].iter().step_by(STEP) {
+                for d in t.keys[life.over..].iter().step_by(STEP) {
                     last =
                         d.as_ref().and_then(|d| *d.pictures.get(k)?).filter(|&t| t < x.textures.len()).unwrap_or(last);
                     now.push(last);
@@ -638,12 +886,12 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
                 }
             }
         }
-        let alphas: Vec<f32> = t.keys[LOOP..]
+        let alphas: Vec<f32> = t.keys[life.over..]
             .iter()
             .step_by(STEP)
             .map(|k| k.as_ref().map_or(0.0, |k| (k.alpha * 1000.0).round() / 1000.0))
             .collect();
-        if t.keys[LOOP..].iter().flatten().any(|k| k.alpha < 1.0) {
+        if t.keys[life.over..].iter().flatten().any(|k| k.alpha < 1.0) {
             extras["alpha"] = json!(cycle(alphas));
         }
         if let Some(how) = life.facing.get(&t.object) {
@@ -656,7 +904,13 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
             extras["rate"] = json!(60 / STEP);
         }
 
-        let still = !gone && t.keys[LOOP..].iter().flatten().all(|k| k.matrix == first.matrix);
+        if let Some(thing) = life.breaks.get(&number) {
+            extras["breaks"] = json!(thing);
+        }
+        if let Some(set) = life.set {
+            extras["set"] = json!(set);
+        }
+        let still = !gone && t.keys[life.over..].iter().flatten().all(|k| k.matrix == first.matrix);
         moving += usize::from(!still || extras != json!({}));
         let mut node = json!({"name": name, "mesh": mesh});
         if extras != json!({}) {
@@ -681,8 +935,9 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
                 to.push(v.clone());
             }
         }
-        let (count, over) = (LIFE / STEP, LOOP / STEP);
-        for (path, v) in ["translation", "rotation", "scale"].into_iter().zip(&mut keys) {
+        let (count, over) = (life.count / STEP, life.over / STEP);
+        let seen = placed(&first.matrix);
+        for (k, (path, v)) in ["translation", "rotation", "scale"].into_iter().zip(&mut keys).enumerate() {
             // the shorter way round
             let near = |a: &[f32], b: &mut [f32]| {
                 if path == "rotation" && a.iter().zip(&*b).map(|(a, b)| a * b).sum::<f32>() < 0.0 {
@@ -707,10 +962,12 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
                 }
             }
             v.drain(..over);
-            let mut end = v[0].clone();
+            // (what repeats ends as it begins)
+            let mut end = v[if life.set.is_some() { count - 1 } else { 0 }].clone();
             near(&v[count - 1], &mut end);
             v.push(end);
-            node[path] = json!(v[0]);
+            // (a piece stands in its file as it is first seen)
+            node[path] = json!(if life.set.is_some() { &seen[k] } else { &v[0] });
         }
         let n = g.add_node(node);
         g.add_root(n);
@@ -720,25 +977,65 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
             }
         }
     }
-    let times: Vec<f32> = (0..=LIFE).step_by(STEP).map(|f| f as f32 / 60.0).collect();
+    let times: Vec<f32> = (0..=life.count).step_by(STEP).map(|f| f as f32 / 60.0).collect();
+    if let Some(set) = life.set {
+        type Channel<'a> = (usize, &'a str, Vec<Vec<f32>>);
+        let mut nodes: BTreeMap<usize, Vec<Channel>> = BTreeMap::new();
+        for c in moves.into_iter().flatten() {
+            nodes.entry(c.0).or_default().push(c);
+        }
+        for mut channels in nodes.into_values() {
+            // only while something happens: from the last key before that to the first after it
+            let end = times.len() - 1;
+            let same = |a: usize, b: usize| channels.iter().all(|c| c.2[a] == c.2[b]);
+            let from = (0..end).find(|&k| !same(0, k + 1)).unwrap_or(0);
+            let to = (from..=end).rev().find(|&k| k == 0 || !same(end, k - 1)).unwrap_or(end);
+            channels.iter_mut().for_each(|c| c.2 = c.2[from..=to].to_vec());
+            // (they fly smoothly until they are gone: only their size goes in steps)
+            let hows = channels.iter().map(|c| if c.1 == "scale" { "STEP" } else { "LINEAR" }).collect();
+            animate(g, &set.to_string(), &times[from..=to], channels, hows);
+        }
+        return Ok(moving);
+    }
     for (channels, (name, how)) in moves.into_iter().zip([("moving", "LINEAR"), ("coming and going", "STEP")]) {
-        if channels.is_empty() {
-            continue;
-        }
-        g.add_animation(name, &times, channels);
-        if let Some(Value::Array(all)) = g.animations.last_mut().map(|a| &mut a["samplers"]) {
-            all.iter_mut().for_each(|s| s["interpolation"] = json!(how));
-        }
+        let hows = vec![how; channels.len()];
+        animate(g, name, &times, channels, hows);
     }
     Ok(moving)
 }
 
-/// A stage (or its place below number `part`) as GLB, and what the gallery says about it; `effects`, `sprites`: the effects' file and its models.
-pub fn stage(game: &Game, e: &Entry, part: u32, effects: &[u8], sprites: &Xpr) -> Result<(Vec<u8>, Value)> {
+/// The models of `x` that `tracks` have, as meshes.
+fn meshes(g: &mut Gltf, sources: &mut [Source; 2], tracks: &[Track], from: usize) -> Result<()> {
+    for t in tracks.iter().filter(|t| (from..SPARK).contains(&t.object)) {
+        let Source { x, meshes, pictures } = &mut sources[t.object / EFFECT];
+        let i = t.object % EFFECT;
+        if meshes.get(i) == Some(&None) {
+            meshes[i] = object(g, x, i, pictures)?.0;
+        }
+    }
+    Ok(())
+}
+
+/// A stage (or its place below number `part`) as GLB with what the gallery says about it, then its things and the GLB of
+/// their pieces; `effects`, `sprites`: the effects' file and its models.
+pub struct Staged {
+    pub glb: Vec<u8>,
+    pub meta: Value,
+    pub things: Vec<Smash>,
+    pub pieces: Option<Vec<u8>>,
+}
+pub fn stage(game: &Game, e: &Entry, part: u32, effects: &[u8], sprites: &Xpr) -> Result<Staged> {
     let id = stem(&e.path).trim_start_matches("stg");
     let file = game.disc.entry(e)?;
     let mut x: Xpr = xpr::parse(&file)?;
-    let life = life(game, id, part, &file, effects, &mut x).with_context(|| format!("the code of {id}"))?;
+    let mut life = life(game, id, part, &file, effects, &mut x).with_context(|| format!("the code of {id}"))?;
+    let (all, sets, ends) = smashes(game, id, part, &file, effects).with_context(|| format!("the things of {id}"))?;
+    for (n, t) in life.tracks.iter().enumerate() {
+        let first = t.keys.iter().flatten().next();
+        if let Some((i, _)) = ends.iter().find(|e| first.is_some_and(|f| same(f, &e.1))) {
+            life.breaks.insert(n, *i);
+        }
+    }
     let mut g = Gltf::default();
     let mut triangles = 0;
     let mut sources = [
@@ -750,12 +1047,7 @@ pub fn stage(game: &Game, e: &Entry, part: u32, effects: &[u8], sprites: &Xpr) -
         sources[0].meshes.push(mesh);
         triangles += n;
     }
-    for t in life.tracks.iter().filter(|t| (EFFECT..SPARK).contains(&t.object)) {
-        let i = t.object - EFFECT;
-        if sources[1].meshes.get(i) == Some(&None) {
-            sources[1].meshes[i] = object(&mut g, sprites, i, &mut sources[1].pictures)?.0;
-        }
-    }
+    meshes(&mut g, &mut sources, &life.tracks, EFFECT)?;
     let moving = things(&mut g, &mut sources, &life)?;
     for (i, mesh) in sources[0].meshes.iter().enumerate() {
         let Some(mesh) = mesh else { continue };
@@ -768,7 +1060,22 @@ pub fn stage(game: &Game, e: &Entry, part: u32, effects: &[u8], sprites: &Xpr) -
     let title = STAGES.iter().find(|s| s.0 == id).map(|s| s.1);
     let scrolls = g.materials.iter().filter(|m| !m["extras"]["scroll"].is_null()).count();
     let meta = json!({"triangles": triangles, "objects": x.objects.len(), "loose": props, "title": title, "moving": moving, "scrolls": scrolls});
-    Ok((g.into_glb(), meta))
+    let mut pieces = None;
+    if !sets.is_empty() {
+        let mut g = Gltf::default();
+        let mut sources =
+            [&x, sprites].map(|x| Source { x, meshes: vec![None; x.objects.len()], pictures: HashMap::new() });
+        for (n, tracks) in sets.into_iter().enumerate() {
+            meshes(&mut g, &mut sources, &tracks, 0)?;
+            let (flakes, facing) = (life.flakes.clone(), life.facing.clone());
+            let set = Some(n);
+            let life =
+                Life { tracks, flakes, facing, scene: false, over: 0, count: PIECES, breaks: BTreeMap::new(), set };
+            things(&mut g, &mut sources, &life)?;
+        }
+        pieces = Some(g.into_glb());
+    }
+    Ok(Staged { glb: g.into_glb(), meta, things: all, pieces })
 }
 
 pub const EFFECTS: &str = "dat/efc/efc0/efc0.xpr";

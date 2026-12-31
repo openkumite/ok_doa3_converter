@@ -12,6 +12,7 @@ pub const ESI: usize = 6;
 /// The return address that ends `Cpu::call`.
 const STOP: u32 = 0xffff_fff0;
 
+#[derive(Clone)]
 pub struct Cpu {
     pub r: [u32; 8],
     pub eip: u32,
@@ -588,6 +589,17 @@ impl Cpu {
                     self.of = self.cf;
                 }
                 (self.r[EAX], self.r[EDX]) = (lo, hi);
+            }
+            4 | 5 if w == 1 => {
+                let al = self.r[EAX];
+                let v = if k == 4 {
+                    (al & 0xff) * (a & 0xff)
+                } else {
+                    (i32::from(al as i8) * i32::from(a as i8)) as u32 & 0xffff
+                };
+                self.r[EAX] = al & !0xffff | v;
+                self.cf = if k == 4 { v > 0xff } else { v as u8 as i8 as i16 != v as i16 };
+                self.of = self.cf;
             }
             _ => bail!("0x{:x}: a narrow multiplication", self.eip),
         }

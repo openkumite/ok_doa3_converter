@@ -195,6 +195,140 @@ pub fn common(exe: &Xbe, anime: &[u8]) -> Result<Value> {
     }))
 }
 
+/// The throws of the exe's list (0x14 bytes each) that end at a wall.
+const WALLED: u32 = 0x20_3c90;
+const WALLED_END: u32 = 0x20_46f4;
+
+/// Which throws of `who` become another at a wall: the action, the one it becomes, how far the wall may be at most (0:
+/// as far as the throw reaches), how far from it the victim is put (0: they stay), whether any wall will do and not
+/// only one of stone, and whether both turn square to it.
+#[allow(clippy::type_complexity)]
+pub fn walled(exe: &Xbe, who: usize) -> Result<Vec<(u16, u16, f32, f32, bool, bool)>> {
+    let mut all = Vec::new();
+    for at in (WALLED..WALLED_END).step_by(0x14) {
+        let r = exe.at(at)?.get(..0x14).context("no throws at walls")?;
+        if usize::from(r[0]) == who {
+            all.push((u16le(r, 2), u16le(r, 4), f32le(r, 8), f32le(r, 12), r[17] != 0, u16le(r, 18) == 0));
+        }
+    }
+    Ok(all)
+}
+
+/// Which throws become the partner's in a tag battle: whose (255: anybody's), with whom, which throw, which list.
+const SWAPS: u32 = 0x20_4808;
+const SWAPS_END: u32 = 0x20_4a72;
+/// By list, then by fighter: the partner (255: any), the thrower's action, the partner's (`ALONE`: from `AIDS`), and how
+/// far behind the thrown one the partner comes from.
+const LISTS: u32 = 0x33_6f8c;
+/// By the partner: their run up to them, the throw they do then, and how much further off they start.
+const AIDS: u32 = 0x33_6fa0;
+const ALONE: u16 = 0xfff0;
+/// The numbers of the fighters in the names of the partners' motion files.
+const PAIRED: [(usize, &str); 17] = [
+    (0, "kl"),
+    (1, "tn"),
+    (2, "lu"),
+    (3, "kt"),
+    (4, "km"),
+    (5, "ks"),
+    (6, "fa"),
+    (7, "hi"),
+    (8, "gy"),
+    (9, "ba"),
+    (11, "ni"),
+    (12, "le"),
+    (13, "ay"),
+    (14, "ko"),
+    (19, "su"),
+    (20, "go"),
+    (24, "sa"),
+];
+
+/// A throw with the partner's help.
+pub struct Paired {
+    /// The throw it stands for.
+    pub from: u16,
+    /// The partner's number; none: anybody.
+    pub with: Option<usize>,
+    /// The action of who throws; the one thrown has the next.
+    pub act: u16,
+    /// The partner's, among the same fighter's; none: their own run and throw.
+    pub mate: Option<u16>,
+    pub apart: f32,
+    /// The motions' file.
+    pub file: Option<String>,
+    /// The partner goes on with this throw of theirs.
+    pub then: Option<u16>,
+}
+/// The one throw a partner goes on from with another of their own (0xAB96F): whose it is, whose the other, those two.
+const THEN: (usize, usize, u16, u16) = (6, 1, 416, 493);
+/// The throws the fighter with this number has with partners.
+pub fn paired(exe: &Xbe, who: usize) -> Result<Vec<Paired>> {
+    let word = |at: u32| -> Result<u32> { Ok(u32le(exe.at(at)?.get(..4).context("no partners' throws")?, 0)) };
+    let code = |n: usize| PAIRED.iter().find(|p| p.0 == n).map(|p| p.1).context("a partner without a name");
+    let mut all = Vec::new();
+    for at in (SWAPS..SWAPS_END).step_by(6) {
+        let r = exe.at(at)?.get(..6).context("no partners' throws")?;
+        if r[0] != 255 && usize::from(r[0]) != who {
+            continue;
+        }
+        let list = u32::from(0xfffe_u16.wrapping_sub(u16le(r, 4)));
+        ensure!(list < 4, "a partner's throw of no list");
+        let mut at = word(word(LISTS + 4 * list)? + 4 * who as u32)?;
+        let found = loop {
+            let e = exe.at(at)?.get(..12).context("no partners' throws")?;
+            if u16le(e, 2) == 0xffff {
+                break None;
+            }
+            if e[0] == 255 || e[0] == r[1] {
+                break Some(e);
+            }
+            at += 12;
+        };
+        let Some(e) = found else { continue };
+        let with = (r[1] != 255).then_some(usize::from(r[1]));
+        let mate = Some(u16le(e, 4)).filter(|&n| n != ALONE);
+        let file =
+            with.filter(|_| mate.is_some()).map(|w| Ok::<_, anyhow::Error>(format!("t_{}_{}", code(who)?, code(w)?)));
+        let file = file.transpose()?;
+        let act = u16le(e, 2);
+        let then = ((who, with, act) == (THEN.0, Some(THEN.1), THEN.2)).then_some(THEN.3);
+        all.push(Paired { from: u16le(r, 2), with, act, mate, apart: f32le(e, 8), file, then });
+    }
+    if who == THEN.1 {
+        let file = Some(format!("t_{}_{}", code(who)?, code(THEN.0)?));
+        // (no throw becomes this one)
+        all.push(Paired { from: 0xffff, with: Some(THEN.0), act: THEN.3, mate: None, apart: 0., file, then: None });
+    }
+    Ok(all)
+}
+/// What the fighter with this number does as a partner in the throws that are not a pair's own: how much further off they
+/// start, and the throw. `v`: their numbers from `fighter`; `there`: whether the disc has a motion.
+pub fn aid(exe: &Xbe, who: usize, v: &Value, there: impl Fn(u64) -> bool) -> Result<Option<(f32, usize, u64)>> {
+    let r = exe.at(AIDS)?.get(8 * who..8 * who + 8).context("no partners' throws")?;
+    let throw = usize::from(u16le(r, 2));
+    if throw == 0xffff {
+        return Ok(None);
+    }
+    let action = |n: usize, k: usize| v["actions"][n][k].as_u64().unwrap_or(0);
+    let script = |n: usize| &v["moves"][action(n, 0).to_string()];
+    // (the disc has its numbers, but not its motions: most are the same as one of the fighter's other throws)
+    let count = v["actions"].as_array().map_or(0, Vec::len);
+    let same = |&n: &usize| {
+        n != throw
+            && action(n, 2) == THROW
+            && there(action(n, 0))
+            && there(action(n + 1, 0))
+            && !script(n + 1).is_null()
+            && script(n + 1) == script(throw + 1)
+    };
+    let looks = (0..count.saturating_sub(1)).find(same).unwrap_or(PLAIN_THROW);
+    Ok(Some((f32le(r, 4), looks, action(throw, 3))))
+}
+/// The state of an action that throws, and the throw everybody has.
+const THROW: u64 = 4;
+const PLAIN_THROW: usize = 132;
+
 /// How the head of the fighter with this number may turn: 8 of i16 (pitch from .. to, yaw to .. from, what is added to
 /// each, how much of the yaw makes it lean and roll, in 256ths), how high over the neck it looks from, and round what
 /// the left eye may turn: 9 of pitch, yaw, the last the first again.
@@ -241,7 +375,9 @@ pub fn fighter(d: &[u8]) -> Result<Value> {
         .collect();
     let pairs = |i: usize| -> Result<Vec<Value>> {
         let one =
-            |r: &&[u8]| json!({"apart": f32le(r, 0), "turn": [r[4], r[5]], "damage": b.list(u32le(r, 8) as usize)});
+            // (`wall`: how far off one is found, and in which direction, a turn: 0x10000)
+            |r: &&[u8]| json!({"apart": f32le(r, 0), "turn": [r[4], r[5]], "damage": b.list(u32le(r, 8) as usize),
+            "wall": (r[13] != 0).then(|| (f32le(r, 16), u32le(r, 20) as i32))});
         Ok(b.records(i, 0x18)?.iter().map(one).collect())
     };
     let stomp = |r: &&[u8]| json!({"damage": b.list(u32le(r, 4) as usize), "victim": u16s(&r[0x18..0x1c])});

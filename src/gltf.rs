@@ -202,6 +202,17 @@ impl Gltf {
             samplers.push(json!({"input": tin, "output": acc, "interpolation": "LINEAR"}));
             chans.push(json!({"sampler": samplers.len() - 1, "target": {"node": node, "path": path}}));
         }
+        // (one that goes on: with other times)
+        if let Some(a) = self.animations.last_mut().filter(|a| a["name"] == name) {
+            let before = a["samplers"].as_array().map_or(0, Vec::len);
+            chans.iter_mut().enumerate().for_each(|(i, c)| c["sampler"] = json!(before + i));
+            for (key, new) in [("samplers", samplers), ("channels", chans)] {
+                if let serde_json::Value::Array(all) = &mut a[key] {
+                    all.extend(new);
+                }
+            }
+            return;
+        }
         self.animations.push(json!({"name": name, "samplers": samplers, "channels": chans}));
     }
 

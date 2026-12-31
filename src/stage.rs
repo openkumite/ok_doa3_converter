@@ -239,6 +239,24 @@ const WALL_COUNT: u32 = 0x86180c;
 /// By stage: how many places to start from, and where they are (x, z, angle, distance).
 const STARTS: u32 = 0x307058 + 0x32 * 8;
 
+/// How many things stand in the stage; the place of one (number, 13 floats); one is thrown at (number, player); whether
+/// one is broken.
+const THINGS: u32 = 0xde880;
+const THING: u32 = 0xde930;
+const SMASH: u32 = 0xdeaa0;
+const BROKEN: u32 = 0xdea60;
+/// The stages whose walls burst where one falls through (0xF5140, 0x11B250): how many panels, and their places (20 bytes
+/// each).
+const PANELS: [(u32, u32, u32); 2] = [(2, 9, 0x37_7650), (13, 8, 0x39_3500)];
+/// And the one with three great windows (0x11356E goes by which side one falls to).
+const WINDOW_STAGE: u32 = 3;
+const WINDOWS: [[f32; 2]; 3] = [[-8.5, -15.7], [0., -17.8], [8.5, -15.7]];
+/// What a fighter does, in their record: 4, they fall over an edge.
+const DOES: u32 = 0x40;
+const FALLS: u32 = 4;
+/// Whether the fighters came by a fall.
+const FELL: u32 = 0x48_e60e;
+
 /// The lights as they are, 0x58 bytes each: type (1 from afar, 2 a lamp), then ambient, diffuse, the way it shines
 /// (up, round: 0x10000 a circle), place, how it fades (1 / (a + b d + c d^2)), how far it reaches.
 const LIGHTS: u32 = 0x85_c6d8;
@@ -266,6 +284,8 @@ pub struct Play {
     pub number: u32,
     pub scene: u32,
     pub floor: u32,
+    /// The fighters fell into it from the stage above.
+    pub fell: bool,
 }
 
 /// What one stands on in a part of a stage, and the walls round it: the stage's `s???_dat.bin`, as the game's code sets
@@ -286,6 +306,27 @@ pub struct Floor {
     pub turn: f32,
 }
 
+/// What a thing of a stage is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind {
+    /// It stands there by itself, solid.
+    Post,
+    /// A part of a wall that bursts as somebody falls through it.
+    Panel,
+    /// Not there before: what comes down with those who fall into the stage.
+    Debris,
+}
+
+/// A pillar, a tree, a rock: where it stands (x, z), how thick and how high it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Thing {
+    pub kind: Kind,
+    pub at: [f32; 2],
+    pub radius: f32,
+    pub high: f32,
+}
+
 /// How an object follows the camera.
 #[derive(Clone, Copy, Default)]
 pub struct Facing {
@@ -295,6 +336,7 @@ pub struct Facing {
     pub ahead: Option<f32>,
 }
 
+#[derive(Clone)]
 pub struct Drawn {
     pub object: usize,
     /// row vectors: the axes, then the origin
@@ -333,7 +375,7 @@ fn encloses(walls: &[([f32; 4], u8)], [x, z]: [f32; 2]) -> bool {
 const APART: usize = 4;
 
 /// The draws of each frame as things that go on from frame to frame: one stays the nearest draw of its object.
-fn follow(frames: Vec<Vec<Drawn>>) -> Vec<Track> {
+pub fn follow(frames: Vec<Vec<Drawn>>) -> Vec<Track> {
     let count = frames.len();
     let mut tracks: Vec<Track> = Vec::new();
     let mut of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -375,6 +417,7 @@ fn follow(frames: Vec<Vec<Drawn>>) -> Vec<Track> {
     tracks
 }
 
+#[derive(Clone)]
 pub struct Stage {
     cpu: Cpu,
     objects: BTreeMap<u32, usize>,
@@ -442,6 +485,11 @@ impl Stage {
         cpu.store(0x488a3c, 4, DAT)?;
         cpu.store(0x488a40, 4, WORK)?;
         cpu.store(0x90fae4, 4, STACK)?;
+        if play.fell {
+            // (through the first panel, where there are any)
+            cpu.store(FELL, 1, 1)?;
+            cpu.store(PART, 1, play.floor.max(1))?;
+        }
         cpu.fs = THREAD;
         cpu.store(SHORT, 1, 0)?;
         cpu.store(ALPHA, 4, 1f32.to_bits())?;
@@ -551,6 +599,72 @@ impl Stage {
         Ok(out)
     }
 
+    /// What stands in the stage by itself: solid, and some of it breaks when somebody is thrown at it.
+    pub fn things(&mut self) -> Result<Vec<Thing>> {
+        self.call(THINGS, &[], &mut Vec::new())?;
+        let count = self.cpu.r[EAX];
+        ensure!(count < 256, "{count} things in a stage");
+        let at = STACK - 0x800;
+        (0..count)
+            .map(|i| {
+                self.call(THING, &[i, at], &mut Vec::new())?;
+                let v = |k: u32| self.cpu.f32(at + 4 * k);
+                Ok(Thing { kind: Kind::Post, at: [v(0)?, v(2)?], radius: v(4)?, high: v(5)? })
+            })
+            .collect()
+    }
+
+    /// The panels of its walls.
+    pub fn panels(&self) -> Result<Vec<Thing>> {
+        let thing = |at, radius| Thing { kind: Kind::Panel, at, radius, high: 3. };
+        // (its lower parts are other rooms)
+        if self.play.floor > 0 {
+            return Ok(vec![]);
+        }
+        if self.play.number == WINDOW_STAGE {
+            return Ok(WINDOWS.map(|at| thing(at, 3.)).to_vec());
+        }
+        let Some(&(_, count, table)) = PANELS.iter().find(|p| p.0 == self.play.number) else {
+            return Ok(vec![]);
+        };
+        let v = |i: u32, k: u32| self.cpu.f32(table + 20 * i + 4 * k);
+        (0..count).map(|i| Ok(thing([v(i, 0)?, v(i, 2)?], 0.5))).collect()
+    }
+
+    /// Player 1 falls over the edge at `at`.
+    pub fn fall(&mut self, at: [f32; 2]) -> Result<()> {
+        for (k, v) in [(4, at[0]), (8, 1.), (0xc, at[1])] {
+            self.cpu.store(FIGHTERS + k, 4, v.to_bits())?;
+        }
+        self.cpu.store(FIGHTERS + DOES, 1, FALLS)
+    }
+
+    /// Player 1 is thrown at its thing number `i`, from the side of `from`.
+    pub fn smash(&mut self, i: usize, at: [f32; 2], from: [f32; 2]) -> Result<()> {
+        let way = [from[0] - at[0], from[1] - at[1]];
+        let far = way[0].hypot(way[1]).max(0.01);
+        for (k, v) in [(4, at[0] + way[0] / far * 0.5), (0xc, at[1] + way[1] / far * 0.5)] {
+            self.cpu.store(FIGHTERS + k, 4, v.to_bits())?;
+        }
+        self.call(SMASH, &[i as u32, 0], &mut Vec::new())
+    }
+
+    /// Whether its thing number `i` is broken now.
+    pub fn broken(&mut self, i: usize) -> Result<bool> {
+        self.call(BROKEN, &[i as u32], &mut Vec::new())?;
+        Ok(self.cpu.r[EAX] & 0xff != 0)
+    }
+
+    /// What it draws in each of the next `count` frames.
+    pub fn frames(&mut self, count: usize) -> Result<Vec<Vec<Drawn>>> {
+        (0..count).map(|_| self.frame()).collect()
+    }
+
+    /// What was heard since it was asked last.
+    pub fn listen(&mut self) -> Vec<Heard> {
+        std::mem::take(&mut self.heard)
+    }
+
     /// Runs `count` frames (60 a second) after the first `skip`.
     pub fn play(&mut self, skip: usize, count: usize) -> Result<Vec<Track>> {
         for _ in 0..skip {
@@ -595,7 +709,7 @@ impl Stage {
         Ok(std::mem::take(&mut self.heard))
     }
 
-    fn frame(&mut self) -> Result<Vec<Drawn>> {
+    pub fn frame(&mut self) -> Result<Vec<Drawn>> {
         let clock = self.cpu.u32(0x47ad30)?;
         self.tick = clock;
         self.cpu.store(0x47ad30, 4, clock + 1)?;
