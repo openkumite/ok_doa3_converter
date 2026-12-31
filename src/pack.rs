@@ -6,7 +6,7 @@
 //!                           "fighters": [{"id", "name", "voice", "motions", "skeleton", "costumes", "stance",
 //!                             "profile": [ten texts, or none], and the fight data of fight.rs}..],
 //!                           "arenas": [{"id", "name", "file", "floor": {"file", "min": [x, z], "step",
-//!                             "depth", "base", "walls": [x, z, x, z, kind].., "start": [x, z], "high", "turn"},
+//!                             "depth", "base", "walls": [x, z, x, z, kind].., "start": [x, z], "high", "turn", "blind": {..}},
 //!                             "light": {"ambient", "lights": [[toward, colour]..],
 //!                               "fog": [colour, [from, to]] or null},
 //!                             "falls": {"to": [id].., "damage"} or null}..],
@@ -14,7 +14,7 @@
 //!                           "music": [{"name", "file", "loop" ([from, to] in seconds, or null)}]}
 //! assets/doa3/fighters/ID.glb   a costume, without motions
 //! assets/doa3/motions/NAME.mot  as on the disc
-//! assets/doa3/arenas/ID.glb, ID.floor (heights, u16: see `stage::Floor`)
+//! assets/doa3/arenas/ID.glb, ID.floor (heights, u16: see `stage::Floor`), ID.blind (bits: see `sight::Blind`)
 //! assets/doa3/pictures/NAME.png
 //! assets/doa3/sounds/BANK_NNN.flac, line_NNN.flac (the announcer)
 //! assets/doa3/music/NNN.flac    up to where its loop goes back
@@ -22,7 +22,7 @@
 
 use crate::convert::{self, FIGHTERS, Game, STAGES, stem};
 use crate::disc::{Entry, Xbe, u16le, u32le};
-use crate::{character, fight, xpr};
+use crate::{character, fight, sight, xpr};
 use anyhow::{Context, Result, anyhow, ensure};
 use ok_converter_common::io::{Ctx, DiscFile, Sub, Vfs};
 use ok_converter_common::psx::{Pcm, flac};
@@ -264,6 +264,12 @@ fn bank(game: &Game, e: &Entry, out: &dyn Vfs) -> Result<usize> {
     Ok(n)
 }
 
+/// Whether a fighter's model is one of the costumes to fight in.
+fn wears(file: &str) -> bool {
+    // (kas10 is no costume: an undressed figure of a scene of the story)
+    file != "kas10" && NAMES.iter().any(|n| file.starts_with(n.0))
+}
+
 /// Writes the pack of the disc `src`, in place of an earlier one, without the parts `skip` names.
 pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
     if let Some(s) = skip.iter().find(|s| !OPTIONAL.contains(s)) {
@@ -301,7 +307,13 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
         let (glb, meta) = convert::stage(game, e, part, &effects, &sprites).with_context(|| id.to_string())?;
         let file = format!("arenas/{id}.glb");
         out.write(&file, &glb)?;
-        let (f, light) = convert::floor(game, e, part, &effects).with_context(|| id.to_string())?;
+        let (mut f, light) = convert::floor(game, e, part, &effects).with_context(|| id.to_string())?;
+        if id == "snw" {
+            sight::snow(&glb, &mut f)?;
+        }
+        let blind = sight::blind(&glb, &f)?;
+        let seen = format!("arenas/{id}.blind");
+        out.write(&seen, &blind.bits)?;
         let heights = format!("arenas/{id}.floor");
         out.write(&heights, &f.heights.iter().flat_map(|h| h.to_le_bytes()).collect::<Vec<_>>())?;
         let walls: Vec<_> = f.walls.iter().map(|(w, kind)| json!([w[0], w[1], w[2], w[3], kind])).collect();
@@ -310,11 +322,11 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
         Ok(json!({"id": id, "name": name, "falls": falls,
             "light": {"ambient": light.ambient, "lights": light.lights, "fog": light.fog}, "file": format!("{KIND}/{file}"), "floor": {
             "file": format!("{KIND}/{heights}"), "min": f.min, "step": f.step, "depth": f.depth, "base": f.base,
-            "walls": walls, "start": f.start, "high": f.high, "turn": f.turn}}))
+            "walls": walls, "start": f.start, "high": f.high, "turn": f.turn,
+            "blind": {"file": format!("{KIND}/{seen}"), "min": blind.min, "step": sight::CELL, "side": blind.side}}}))
     })?;
 
-    let costumes: Vec<&Entry> =
-        convert::costumes(game).into_iter().filter(|e| NAMES.iter().any(|n| stem(&e.path).starts_with(n.0))).collect();
+    let costumes: Vec<&Entry> = convert::costumes(game).into_iter().filter(|e| wears(stem(&e.path))).collect();
     each(ctx.jobs, &costumes, |e| {
         let (glb, _) = convert::costume(game, e, false).with_context(|| e.path.clone())?;
         out.write(&format!("fighters/{}.glb", stem(&e.path)), &glb)
