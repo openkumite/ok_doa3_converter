@@ -2,7 +2,7 @@
 //! is run (`x86.rs`) on the stage's files, and its draw calls are written down.
 
 use crate::disc::Xbe;
-use crate::x86::{Cpu, EAX, ECX, EDX, ESI, ESP};
+use crate::x86::{Cpu, EAX, EBX, ECX, EDX, ESI, ESP};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, HashMap};
 
@@ -66,6 +66,9 @@ const MANY: u32 = 0x156f10;
 const RIPPLES: u32 = 0x112ec1;
 /// Draws an object (ECX) wherever a function (EDX) puts the matrix; the graphics library's drawing in there and where it returns to
 const EACH: (u32, u32, u32) = (0x157190, 0x1b3940, 0x1573af);
+/// Water calls the stage back, by a pointer at EBX, to draw a coarse copy of what its surface mirrors into a picture:
+/// where that returns to.
+const MIRRORED: u32 = 0xdae45;
 /// Draws the object whose address and opacity are at ECX.
 const PLAYED: u32 = 0x157400;
 /// The opacity of MANY and EACH, 1 unless they are told otherwise.
@@ -690,6 +693,8 @@ impl Stage {
                 ATEXIT | DELETE => return Ok(Some(0)),
                 // (drawn into pictures, not the stage: the beaches' shadows, the octagon's mirror)
                 0xe4210 | 0xe8360 | 0x11a9c0 => return Ok(Some(0)),
+                // (another such picture: it is no part of the stage either)
+                _ if c.u32(c.r[ESP])? == MIRRORED && c.u32(c.r[EBX])? == at => return Ok(Some(0)),
                 // (a volume texture of noise for the octagon)
                 0x1269c0 => {
                     c.r[EAX] = 0;

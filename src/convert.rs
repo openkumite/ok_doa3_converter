@@ -104,6 +104,8 @@ struct Look {
     mirrors: bool,
     /// such a picture over the texture, by its own alpha: silk, satin, metal
     sheen: Option<usize>,
+    /// a second picture that lies on the first, by its own alpha
+    over: Option<usize>,
     /// how strongly it shines and how narrow that is, bits
     shine: [u32; 2],
 }
@@ -187,6 +189,7 @@ impl<'a> Mesh<'a> {
         let known = |t: &usize| *t < self.textures.len();
         // (4: blended by its alpha; over a texture with holes it would close them)
         let sheen = m.layers.get(1).filter(mirrors).filter(|l| l.mode == 4).and_then(|l| l.texture).filter(known);
+        let over = m.layers.get(1).filter(|l| !mirrors(l) && l.mode == 4).and_then(|l| l.texture).filter(known);
         let solid = layer.and_then(|l| l.texture).filter(known).is_some_and(|t| !self.textures[t].alpha);
         let strong = m.specular.into_iter().fold(0.0, f32::max);
         Look {
@@ -198,6 +201,7 @@ impl<'a> Mesh<'a> {
             colour: if m.prelit { [1.0; 4] } else { m.diffuse }.map(f32::to_bits),
             mirrors: !m.prelit && layer.filter(mirrors).is_some(),
             sheen: sheen.filter(|_| solid && !m.prelit),
+            over: over.filter(|_| solid),
             // (a power of 0 is no light at all)
             shine: if m.prelit || m.power < 1.0 { [0.0; 2] } else { [strong, m.power] }.map(f32::to_bits),
         }
@@ -207,9 +211,21 @@ impl<'a> Mesh<'a> {
     fn finish(self, g: &mut Gltf, name: &str, pictures: &mut HashMap<usize, usize>) -> Result<Option<usize>> {
         let mut list = Vec::new();
         for (look, mut p) in self.prims {
-            let texture = match look.texture {
-                Some(t) => Some(picture(g, self.textures, t, pictures)?),
-                None => None,
+            let texture = match (look.texture, look.over) {
+                (Some(t), None) => Some(picture(g, self.textures, t, pictures)?),
+                (Some(t), Some(o)) => {
+                    // (its number: past the file's own)
+                    let both = self.textures.len() * (1 + o) + t;
+                    Some(match pictures.get(&both) {
+                        Some(&i) => i,
+                        None => {
+                            let i = g.add_png(&xpr::png(&self.textures[t].under(&self.textures[o]))?);
+                            pictures.insert(both, i);
+                            i
+                        }
+                    })
+                }
+                (None, _) => None,
             };
             let alpha = look.texture.map(|t| &self.textures[t]);
             let colour = look.colour.map(f32::from_bits);

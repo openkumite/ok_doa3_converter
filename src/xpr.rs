@@ -14,6 +14,38 @@ pub struct Texture {
     pub alpha: bool,
 }
 
+impl Texture {
+    /// The texel at `u`, `v` (0 to 1 across), between its neighbours; it repeats.
+    fn at(&self, u: f32, v: f32) -> [f32; 4] {
+        let split = |x: f32, n: usize| {
+            let x = (x * n as f32 - 0.5).rem_euclid(n as f32);
+            let i = (x as usize).min(n - 1);
+            (i, (i + 1) % n, x - i as f32)
+        };
+        let ((x0, x1, fx), (y0, y1, fy)) = (split(u, self.width), split(v, self.height));
+        std::array::from_fn(|c| {
+            let texel = |x: usize, y: usize| f32::from(self.rgba[4 * (y * self.width + x) + c]);
+            let row = |y| texel(x0, y) * (1.0 - fx) + texel(x1, y) * fx;
+            row(y0) * (1.0 - fy) + row(y1) * fy
+        })
+    }
+    /// This one with `over` on it by its alpha, as large as the larger one.
+    pub fn under(&self, over: &Texture) -> Texture {
+        let (width, height) = (self.width.max(over.width), self.height.max(over.height));
+        let mut rgba = Vec::with_capacity(4 * width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let (u, v) = ((x as f32 + 0.5) / width as f32, (y as f32 + 0.5) / height as f32);
+                let (a, b) = (self.at(u, v), over.at(u, v));
+                let part = b[3] / 255.0;
+                rgba.extend([0, 1, 2].map(|c| (a[c] + (b[c] - a[c]) * part).round() as u8));
+                rgba.push(a[3].round() as u8);
+            }
+        }
+        Texture { width, height, rgba, translucent: self.translucent, alpha: self.alpha }
+    }
+}
+
 pub struct Layer {
     pub texture: Option<usize>,
     /// the alpha is used (a blended material's)
@@ -411,6 +443,21 @@ pub fn finer(rgba: &[u8], [w, h]: [usize; 2]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_lies_on_another() {
+        let one = |width, height, texels: &[[u8; 4]]| Texture {
+            width,
+            height,
+            rgba: texels.concat(),
+            translucent: false,
+            alpha: false,
+        };
+        let base = one(1, 1, &[[100, 0, 200, 255]]);
+        let both = base.under(&one(2, 1, &[[0, 200, 0, 0], [0, 200, 0, 255]]));
+        assert_eq!((both.width, both.height), (2, 1));
+        assert_eq!(both.rgba, [[100, 0, 200, 255], [0, 200, 0, 255]].concat());
+    }
 
     #[test]
     fn finer_keeps_colours_and_places() {
