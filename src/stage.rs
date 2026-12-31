@@ -39,6 +39,26 @@ const SNOW_COUNT: u32 = 0x3a_2580;
 const CLUSTER: (u32, u32) = (0x3a_1f80, 96);
 const SNOW_STAGE: u32 = 18;
 
+/// The bank of the stage's own sounds: the high byte of its clips' numbers.
+const BANK: u32 = 0x40;
+#[derive(Clone, Copy, PartialEq)]
+enum Sound {
+    /// (clip, volume), (clip, ?, volume)
+    Play,
+    PlayAt,
+    Stop,
+    /// Whether it is heard now.
+    Asked,
+}
+const SOUNDS: [(u32, Sound); 6] = [
+    (0x9_fd00, Sound::Play),
+    (0x9_ffa0, Sound::PlayAt),
+    (0xd_e3d0, Sound::PlayAt),
+    (0xd_e400, Sound::PlayAt),
+    (0x9_f500, Sound::Stop),
+    (0x9_fad0, Sound::Asked),
+];
+
 /// `Drawn::object` of an effect's first object, a spark and a cluster of flakes.
 pub const EFFECT: usize = 1000;
 pub const SPARK: usize = 2000;
@@ -365,6 +385,20 @@ pub struct Stage {
     play: Play,
     /// what EACH draws
     each: u32,
+    tick: u32,
+    heard: Vec<Heard>,
+    /// How many frames each of its clips lasts, those without an end `u32::MAX`; when one is over.
+    clips: Vec<u32>,
+    over: BTreeMap<u32, u32>,
+}
+
+/// A stage plays a clip of its own bank, or stops it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heard {
+    pub tick: u32,
+    pub clip: u32,
+    /// Of the sounds' own volume; 0: stop.
+    pub volume: f32,
 }
 
 impl Stage {
@@ -382,8 +416,19 @@ impl Stage {
                 .context("a stage file is too large")?
                 .copy_from_slice(d);
         }
-        let mut s =
-            Stage { cpu, objects: BTreeMap::new(), pictures: HashMap::new(), play, each: 0, seed: 1, heap: HEAP };
+        let mut s = Stage {
+            cpu,
+            objects: BTreeMap::new(),
+            pictures: HashMap::new(),
+            play,
+            each: 0,
+            seed: 1,
+            heap: HEAP,
+            tick: 0,
+            heard: vec![],
+            clips: vec![],
+            over: BTreeMap::new(),
+        };
         for at in CONSTRUCTORS.step_by(4) {
             let f = s.cpu.u32(at)?;
             if f < 0x1b_0de0 {
@@ -540,8 +585,19 @@ impl Stage {
         c.store(MOVE_CLOCK, 2, if now == 0 { 0 } else { t })
     }
 
+    /// What is heard in `count` frames from the start.
+    pub fn sounds(&mut self, clips: Vec<u32>, count: usize) -> Result<Vec<Heard>> {
+        self.clips = clips;
+        // (what it draws meanwhile takes hundreds of megabytes: not kept)
+        for _ in 0..count {
+            self.frame()?;
+        }
+        Ok(std::mem::take(&mut self.heard))
+    }
+
     fn frame(&mut self) -> Result<Vec<Drawn>> {
         let clock = self.cpu.u32(0x47ad30)?;
+        self.tick = clock;
         self.cpu.store(0x47ad30, 4, clock + 1)?;
         self.cpu.store(PHASE, 1, u32::from(clock > 1))?;
         self.cpu.store(SCENE, 1, self.play.scene)?;
@@ -650,7 +706,7 @@ impl Stage {
     }
 
     fn call(&mut self, f: u32, args: &[u32], out: &mut Vec<Drawn>) -> Result<()> {
-        let Stage { cpu, objects, pictures, seed, heap, each, .. } = self;
+        let Stage { cpu, objects, pictures, seed, heap, each, tick, heard, clips, over, .. } = self;
         cpu.fuel = 200_000_000;
         cpu.call(f, args, &mut |c: &mut Cpu| {
             let at = c.eip;
@@ -699,6 +755,28 @@ impl Stage {
                 _ if at == EACH.0 => *each = c.r[ECX],
                 _ if at == EACH.1 && c.u32(c.r[ESP])? == EACH.2 => draw(c, *each, MATRIX, c.f32(ALPHA)?)?,
                 _ => {}
+            }
+            if let Some(&(_, how)) = SOUNDS.iter().find(|s| s.0 == at) {
+                let id = c.arg(0)? & 0xffff;
+                let clip = id & 0xff;
+                if id >> 8 != BANK {
+                    return Ok(if how == Sound::Asked { None } else { Some(0) });
+                }
+                let on = over.get(&clip).is_some_and(|t| tick <= &mut t.clone());
+                let volume = match how {
+                    Sound::Asked => {
+                        c.r[EAX] = u32::from(on);
+                        return Ok(Some(0));
+                    }
+                    Sound::Stop => 0.,
+                    // (of a hundred, less than all of it)
+                    Sound::Play => 1. + c.arg(1)? as i32 as f32 / 100.,
+                    Sound::PlayAt => 1. + c.arg(2)? as i32 as f32 / 100.,
+                };
+                let lasts = clips.get(clip as usize).copied().unwrap_or(0);
+                over.insert(clip, if volume > 0. { tick.saturating_add(lasts) } else { 0 });
+                heard.push(Heard { tick: *tick, clip, volume });
+                return Ok(Some(0));
             }
             match at {
                 RAND => {

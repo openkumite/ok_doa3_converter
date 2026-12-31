@@ -7,6 +7,7 @@ pub mod export;
 pub mod fight;
 mod gltf;
 pub mod motion;
+pub mod mpeg;
 pub mod pack;
 #[cfg(feature = "cli")]
 pub mod serve;

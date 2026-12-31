@@ -17,7 +17,7 @@ converter's pack (`src/pack.rs`).
     cargo build --release
     target/release/doa3conv convert "game.iso" -o out     # or a .zip or .7z with one
     target/release/doa3conv serve out                     # then open http://127.0.0.1:8080/
-    target/release/doa3conv pack "game.iso" -o pack       # what OpenKumite's pak is made of; --skip music
+    target/release/doa3conv pack "game.iso" -o pack       # what OpenKumite's pak is made of; --skip music,movies
     target/release/doa3conv ls "game.iso"                 # the disc's files with their original names
 
 `-p image,model,stage,audio,video` converts some kinds and keeps the rest. Sound and movies need `ffmpeg`. The gallery
