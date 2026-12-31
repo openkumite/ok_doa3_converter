@@ -95,6 +95,8 @@ pub fn stem(path: &str) -> &str {
 struct Look {
     texture: Option<usize>,
     blend: bool,
+    /// its vertices have alphas of their own: it is not only there or not
+    fades: bool,
     cull: bool,
     prelit: bool,
     scroll: [u32; 2],
@@ -104,6 +106,10 @@ struct Look {
     mirrors: bool,
     /// such a picture over the texture, by its own alpha: silk, satin, metal
     sheen: Option<usize>,
+    /// a second picture that lies on the first, by its own alpha
+    over: Option<usize>,
+    /// a picture whose alpha says where the first is seen: pools
+    mask: Option<usize>,
     /// how strongly it shines and how narrow that is, bits
     shine: [u32; 2],
 }
@@ -125,14 +131,17 @@ impl<'a> Mesh<'a> {
         for m in &o.materials {
             let part = usize::from(m.prelit);
             let v = &o.parts[part];
-            let look = self.look(m);
+            let mut look = self.look(m);
+            let seen = |i: &u16| v.col.get(usize::from(*i)).is_none_or(|c| c[3] > 0.99);
+            look.fades =
+                m.prelit && look.blend && !m.draws.iter().all(|d| v.idx[d.start..d.start + d.count].iter().all(seen));
             let p = self.prims.entry(look).or_insert_with(|| Prim {
                 pos: vec![],
                 nrm: vec![],
                 uv: vec![],
                 idx: vec![],
                 material: None,
-                col: m.prelit.then(Vec::new),
+                col: (m.prelit || look.mask.is_some()).then(Vec::new),
                 joints: skinned.then(Vec::new),
                 weights: skinned.then(Vec::new),
                 extras: None,
@@ -162,7 +171,9 @@ impl<'a> Mesh<'a> {
                             }
                             if let Some(c) = &mut p.col {
                                 // glTF's vertex colours are linear
-                                let [r, g, b, a] = v.col[i];
+                                let [r, g, b, a] = if m.prelit { v.col[i] } else { [1.0; 4] };
+                                // (the first picture lies by what it mirrors, so the mask cannot be made one with it)
+                                let a = look.mask.map_or(a, |t| a * self.textures[t].alpha_at(v.uv[i]));
                                 c.push([r.powf(2.2), g.powf(2.2), b.powf(2.2), a]);
                             }
                             if let (Some(j), Some(w)) = (&mut p.joints, &mut p.weights) {
@@ -185,19 +196,27 @@ impl<'a> Mesh<'a> {
         // (Direct3D's camera space reflection vector)
         let mirrors = |l: &&xpr::Layer| l.flags >> 24 == 1;
         let known = |t: &usize| *t < self.textures.len();
-        // (4: blended by its alpha; over a texture with holes it would close them)
+        // (4: blended by its alpha; over a texture with holes it would close them, ice and glass have as much of it as
+        // there is of them)
         let sheen = m.layers.get(1).filter(mirrors).filter(|l| l.mode == 4).and_then(|l| l.texture).filter(known);
+        let over = m.layers.get(1).filter(|l| !mirrors(l) && l.mode == 4).and_then(|l| l.texture).filter(known);
+        let mask = m.layers.get(1).filter(|l| !mirrors(l) && l.mode == 11).and_then(|l| l.texture).filter(known);
         let solid = layer.and_then(|l| l.texture).filter(known).is_some_and(|t| !self.textures[t].alpha);
+        let soft = m.flags & 1 != 0
+            && layer.and_then(|l| l.texture).filter(known).is_some_and(|t| self.textures[t].translucent);
         let strong = m.specular.into_iter().fold(0.0, f32::max);
         Look {
             texture: layer.and_then(|l| l.texture).filter(|&t| t < self.textures.len()),
             blend: m.flags & 1 != 0,
+            fades: false,
             cull: m.cull != 0,
             prelit: m.prelit,
             scroll: m.scroll.map(f32::to_bits),
             colour: if m.prelit { [1.0; 4] } else { m.diffuse }.map(f32::to_bits),
             mirrors: !m.prelit && layer.filter(mirrors).is_some(),
-            sheen: sheen.filter(|_| solid && !m.prelit),
+            sheen: sheen.filter(|_| (solid || soft) && !m.prelit),
+            over: over.filter(|_| solid),
+            mask: mask.filter(|_| m.flags & 1 != 0),
             // (a power of 0 is no light at all)
             shine: if m.prelit || m.power < 1.0 { [0.0; 2] } else { [strong, m.power] }.map(f32::to_bits),
         }
@@ -207,14 +226,26 @@ impl<'a> Mesh<'a> {
     fn finish(self, g: &mut Gltf, name: &str, pictures: &mut HashMap<usize, usize>) -> Result<Option<usize>> {
         let mut list = Vec::new();
         for (look, mut p) in self.prims {
-            let texture = match look.texture {
-                Some(t) => Some(picture(g, self.textures, t, pictures)?),
-                None => None,
+            let texture = match (look.texture, look.over) {
+                (Some(t), None) => Some(picture(g, self.textures, t, pictures)?),
+                (Some(t), Some(o)) => {
+                    // (its number: past the file's own)
+                    let both = self.textures.len() * (1 + o) + t;
+                    Some(match pictures.get(&both) {
+                        Some(&i) => i,
+                        None => {
+                            let i = g.add_png(&xpr::png(&self.textures[t].under(&self.textures[o]))?);
+                            pictures.insert(both, i);
+                            i
+                        }
+                    })
+                }
+                (None, _) => None,
             };
             let alpha = look.texture.map(|t| &self.textures[t]);
             let colour = look.colour.map(f32::from_bits);
             let mode = match alpha {
-                Some(t) if look.blend && t.alpha && !t.translucent => "MASK",
+                Some(t) if look.blend && t.alpha && !t.translucent && !look.fades && look.mask.is_none() => "MASK",
                 _ if look.blend => "BLEND",
                 _ => "OPAQUE",
             };
@@ -236,6 +267,10 @@ impl<'a> Mesh<'a> {
             }
             if let Some(t) = look.sheen {
                 g.materials[m]["extras"]["sheen"] = json!(picture(g, self.textures, t, pictures)?);
+                // shortcut: the same all over, not by the picture's own texels: enough for ice and glass
+                if let Some(t) = alpha.filter(|t| t.alpha) {
+                    g.materials[m]["extras"]["part"] = json!((t.density() * 1000.0).round() / 1000.0);
+                }
             }
             let shine = look.shine.map(f32::from_bits);
             if shine[0] > 0.0 {

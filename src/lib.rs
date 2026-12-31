@@ -10,6 +10,7 @@ pub mod motion;
 pub mod pack;
 #[cfg(feature = "cli")]
 pub mod serve;
+mod sight;
 pub mod stage;
 mod x86;
 pub mod xpr;

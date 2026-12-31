@@ -2,7 +2,7 @@
 //! is run (`x86.rs`) on the stage's files, and its draw calls are written down.
 
 use crate::disc::Xbe;
-use crate::x86::{Cpu, EAX, ECX, EDX, ESI, ESP};
+use crate::x86::{Cpu, EAX, EBX, ECX, EDX, ESI, ESP};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, HashMap};
 
@@ -66,6 +66,9 @@ const MANY: u32 = 0x156f10;
 const RIPPLES: u32 = 0x112ec1;
 /// Draws an object (ECX) wherever a function (EDX) puts the matrix; the graphics library's drawing in there and where it returns to
 const EACH: (u32, u32, u32) = (0x157190, 0x1b3940, 0x1573af);
+/// Water calls the stage back, by a pointer at EBX, to draw a coarse copy of what its surface mirrors into a picture:
+/// where that returns to.
+const MIRRORED: u32 = 0xdae45;
 /// Draws the object whose address and opacity are at ECX.
 const PLAYED: u32 = 0x157400;
 /// The opacity of MANY and EACH, 1 unless they are told otherwise.
@@ -289,6 +292,21 @@ pub struct Track {
 
 fn moved(o: [f32; 3]) -> [f32; 16] {
     [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, o[0], o[1], o[2], 1.0]
+}
+
+/// Whether walls that stop a fighter are all round a place.
+fn encloses(walls: &[([f32; 4], u8)], [x, z]: [f32; 2]) -> bool {
+    const FAR: f32 = 1000.0;
+    (0..16).all(|i| {
+        let (dz, dx) = ((i as f32 + 0.03) * std::f32::consts::TAU / 16.0).sin_cos();
+        walls.iter().filter(|w| w.1 >= 8 && w.1 != 254).any(|&([a, b, c, d], _)| {
+            // where the way out meets the wall: a part of each
+            let (u, v, w) = ([dx * FAR, dz * FAR], [c - a, d - b], [a - x, b - z]);
+            let n = u[0] * v[1] - u[1] * v[0];
+            let [s, t] = [v, u].map(|o| (w[0] * o[1] - w[1] * o[0]) / n);
+            (0.0..=1.0).contains(&s) && (-0.001..=1.001).contains(&t)
+        })
+    })
 }
 
 /// Frames until a new thing may go on where an old one of the same object ended.
@@ -614,9 +632,10 @@ impl Stage {
         let first = c.u32(STARTS + 8 * self.play.number + 4)?;
         let mut start = [c.f32(first)?, c.f32(first + 4)?];
         let turn = (c.u32(first + 8)? & 0xffff) as f32 / 65536.;
-        // (who only falls into a stage has no place to start from there)
+        // (who only falls into a stage has no place to start from there, or that of the floor above: the laboratory's is
+        // outside its walls)
         let far = [min[0] + (rows - 1) as f32 * step, min[1] + (depth - 1) as f32 * step];
-        if (0..2).any(|k| start[k] < min[k] || start[k] > far[k]) {
+        if (0..2).any(|k| start[k] < min[k] || start[k] > far[k]) || !encloses(&walls, start) {
             start = [0, 1].map(|k| {
                 let all = walls.iter().flat_map(|w| [w.0[k], w.0[k + 2]]);
                 let ends = all.fold([f32::MAX, f32::MIN], |e, v| [e[0].min(v), e[1].max(v)]);
@@ -690,6 +709,8 @@ impl Stage {
                 ATEXIT | DELETE => return Ok(Some(0)),
                 // (drawn into pictures, not the stage: the beaches' shadows, the octagon's mirror)
                 0xe4210 | 0xe8360 | 0x11a9c0 => return Ok(Some(0)),
+                // (another such picture: it is no part of the stage either)
+                _ if c.u32(c.r[ESP])? == MIRRORED && c.u32(c.r[EBX])? == at => return Ok(Some(0)),
                 // (a volume texture of noise for the octagon)
                 0x1269c0 => {
                     c.r[EAX] = 0;
@@ -749,6 +770,15 @@ impl Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walls_all_round() {
+        let ring =
+            [([-1., -1., 1., -1.], 10), ([1., -1., 1., 1.], 12), ([1., 1., -1., 1.], 10), ([-1., 1., -1., -1.], 20)];
+        assert!(encloses(&ring, [0.2, 0.3]));
+        assert!(!encloses(&ring, [0., 5.]));
+        assert!(!encloses(&ring.map(|w| (w.0, 254)), [0., 0.]), "nobody is stopped by these");
+    }
 
     #[test]
     fn things_go_on() {

@@ -6,6 +6,7 @@ use anyhow::{Result, bail, ensure};
 pub const EAX: usize = 0;
 pub const ECX: usize = 1;
 pub const EDX: usize = 2;
+pub const EBX: usize = 3;
 pub const ESP: usize = 4;
 pub const ESI: usize = 6;
 /// The return address that ends `Cpu::call`.
