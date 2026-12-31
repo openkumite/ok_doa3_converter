@@ -449,6 +449,8 @@ fn object(g: &mut Gltf, x: &Xpr, i: usize, pictures: &mut HashMap<usize, usize>)
 const LIFE: usize = 480;
 const LOOP: usize = 60;
 const SETTLE: usize = 60;
+/// Azuchi is shelled once as it opens: a fight there has only its fires.
+const SHELLED: usize = 900;
 
 /// What a stage's code does.
 struct Life {
@@ -503,14 +505,15 @@ fn life(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8], x: &mut X
         breaks: BTreeMap::new(),
         set: None,
     };
+    let settle = if id == "jc4" { SHELLED } else { SETTLE };
     for play in plays(id, part)? {
         let load = || Stage::load(&game.exe, play, file, &dat, effects);
-        for (object, how) in Stage::facing([load()?, load()?, load()?, load()?], SETTLE + LOOP + LIFE)? {
+        for (object, how) in Stage::facing([load()?, load()?, load()?, load()?], settle + LOOP + LIFE)? {
             life.facing.entry(object).or_insert(how);
         }
         life.scene = play.scene > 0;
         let mut stage = load()?;
-        stage.play(SETTLE, 0)?;
+        stage.play(settle, 0)?;
         let before = uvs(&stage, x)?;
         stage.play(1, 0)?;
         scrolls(x, &before, &uvs(&stage, x)?);
@@ -862,7 +865,8 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
             (format!("{}{i:03}", ["object", "effect"][of]), mesh)
         };
         let gone = t.keys[life.over..].iter().any(Option::is_none);
-        let Some(first) = t.keys[life.over..].iter().flatten().next() else { continue };
+        // (what is there only between two of the steps is left out)
+        let Some(first) = t.keys[life.over..].iter().step_by(STEP).flatten().next() else { continue };
 
         // which pictures its own ones turn into
         let mut extras = json!({});
@@ -966,8 +970,8 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
             let mut end = v[if life.set.is_some() { count - 1 } else { 0 }].clone();
             near(&v[count - 1], &mut end);
             v.push(end);
-            // (a piece stands in its file as it is first seen)
-            node[path] = json!(if life.set.is_some() { &seen[k] } else { &v[0] });
+            // (what is not there at first stands in its file as it is first seen: at no size its shape would be lost)
+            node[path] = json!(if gone || life.set.is_some() { &seen[k] } else { &v[0] });
         }
         let n = g.add_node(node);
         g.add_root(n);
