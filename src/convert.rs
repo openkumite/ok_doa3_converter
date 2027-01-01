@@ -139,11 +139,13 @@ struct Mesh<'a> {
     triangles: usize,
     /// where it is drawn and in what light, which goes into its vertices
     lit: Option<&'a Drawn>,
+    /// of the head's vertices: which points of the brows and of the mouth they are
+    face: HashMap<usize, [Option<usize>; 2]>,
 }
 
 impl<'a> Mesh<'a> {
     fn new(textures: &'a [Texture]) -> Self {
-        Mesh { textures, prims: BTreeMap::new(), triangles: 0, lit: None }
+        Mesh { textures, prims: BTreeMap::new(), triangles: 0, lit: None, face: HashMap::new() }
     }
 
     /// Adds an object; `place`: its vertex (part, index) -> (position, normal, joints).
@@ -206,7 +208,12 @@ impl<'a> Mesh<'a> {
                                 j.push([a.0 as u16, if b.1 > 0.0 { b.0 as u16 } else { 0 }, ring.0 as u16, 0]);
                                 w.push([a.1, b.1, 0.0, 0.0]);
                             }
-                            p.pos.len() as u32 - 1
+                            let at = p.pos.len() as u32 - 1;
+                            if let Some([brows, mouth]) = self.face.get(&i).filter(|_| part == 0) {
+                                let list = p.extras.get_or_insert_with(|| json!({"face": []}));
+                                list["face"].as_array_mut().expect("a list").push(json!([at, brows, mouth]));
+                            }
+                            at
                         });
                         p.idx.push(at);
                     }
@@ -375,6 +382,40 @@ fn animations(g: &mut Gltf, t: &[chr::V3; NBONES], data: &[u8], file: &str) -> R
     Ok(n)
 }
 
+/// The object that is the head, and what moves its face. Hitomi's first costume has nothing for it; the next ones have
+/// the same face with its vertices in another order.
+fn faces(game: &Game, e: &Entry, x: &xpr::Xpr, own: [chr::Face; 2]) -> Result<(usize, [chr::Face; 2])> {
+    let fits = |x: &xpr::Xpr, f: &chr::Face| {
+        let at = |v: &xpr::Vertices, i: u16, b: &[i16; 3]| {
+            v.pos.get(usize::from(i)).is_some_and(|p| (0..3).all(|k| (p[k] - f32::from(b[k]) / 32767.0).abs() < 3e-4))
+        };
+        let all = |o: &Object| f.places.iter().zip(&f.base).all(|(l, b)| l.iter().all(|&i| at(&o.parts[0], i, b)));
+        x.objects.iter().position(all).filter(|_| !f.base.is_empty())
+    };
+    if stem(&e.path) != "kor00" {
+        return Ok((fits(x, &own[1]).unwrap_or(usize::MAX), own));
+    }
+    let next = game.files.iter().find(|f| f.path.ends_with("/kor02.xpr")).context("Hitomi's third costume")?;
+    let faces = chr::parse_cat(&game.read(&next.path.replace(".xpr", ".cat"))?)?.faces;
+    let other = xpr::parse(&game.disc.entry(next)?)?;
+    let from = &other.objects[fits(&other, &faces[1]).context("no head")?].parts[0];
+    let far = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    let same = |to: &xpr::Vertices, v: usize| {
+        let near = (0..from.pos.len()).filter(|&i| far(&from.pos[i], &to.pos[v]) < 3e-4);
+        // (the closed lips lie on each other)
+        near.min_by(|&a, &b| {
+            let off = |i: usize| far(&from.nrm[i], &to.nrm[v]) + far(&from.uv[i], &to.uv[v]);
+            off(a).total_cmp(&off(b))
+        })
+    };
+    let lent = x.objects.iter().map(|o| {
+        let to = &o.parts[0];
+        faces.each_ref().map(|f| f.lend(to.pos.len(), |v| same(to, v)))
+    });
+    let count = |f: &[chr::Face; 2]| f.iter().flat_map(|f| &f.places).filter(|l| !l.is_empty()).count();
+    lent.enumerate().max_by_key(|(_, f)| count(f)).context("no geometry")
+}
+
 /// A costume as GLB, and what the gallery says about it; `motions`: with its fighter's motions.
 pub fn costume(game: &Game, e: &Entry, motions: bool) -> Result<(Vec<u8>, Value)> {
     let id = stem(&e.path);
@@ -388,8 +429,17 @@ pub fn costume(game: &Game, e: &Entry, motions: bool) -> Result<(Vec<u8>, Value)
     skeleton_nodes(&mut g, &model.frames, &model.nodes);
     let mut mesh = Mesh::new(&x.textures);
     let mut top = 0.0f64;
+    let (head, faces) = faces(game, e, &x, cat.faces)?;
     for p in &model.parts {
         let o = &x.objects[p.object];
+        mesh.face.clear();
+        if p.object == head {
+            for (n, f) in faces.iter().enumerate() {
+                for (i, v) in f.places.iter().enumerate().flat_map(|(i, l)| l.iter().map(move |&v| (i, v))) {
+                    mesh.face.entry(v.into()).or_default()[n] = Some(i);
+                }
+            }
+        }
         for v in &o.parts[0].pos {
             top = top.max(p.frame.apply(v.map(f64::from))[1]);
         }
@@ -408,7 +458,13 @@ pub fn costume(game: &Game, e: &Entry, motions: bool) -> Result<(Vec<u8>, Value)
     let inverse: Vec<[f32; 16]> =
         model.frames.iter().chain(model.nodes.iter().map(|n| &n.1)).map(|f| f.inv().mat4_colmajor()).collect();
     let skin = g.add_skin((0..joints).collect(), &inverse, 2);
-    let body = g.add_node(json!({"name": id, "mesh": mesh, "skin": skin, "extras": model.physics}));
+    let mut physics = model.physics;
+    let [brows, mouth] = &faces;
+    physics["faces"] = json!([
+        {"slots": brows.brows(), "shapes": brows.shapes},
+        {"slots": mouth.mouth(), "shapes": mouth.shapes},
+    ]);
+    let body = g.add_node(json!({"name": id, "mesh": mesh, "skin": skin, "extras": physics}));
     g.add_root(2);
     g.add_root(body);
     for &i in &model.unplaced {
