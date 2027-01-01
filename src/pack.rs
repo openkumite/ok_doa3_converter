@@ -497,6 +497,20 @@ pub fn convert(ctx: &Ctx, src: &dyn DiscFile, skip: &[&str]) -> Result<()> {
             own.get(n as usize).is_some_and(|m| n == 0 || m.1 != own[0].1)
         };
         v["aid"] = json!(fight::aid(&game.exe, skeleton, &v, there)?);
+        let acts = v["actions"].clone();
+        let shows = fight::shows(&game.exe, skeleton, |n| {
+            acts[usize::from(n)][0].as_u64().is_some_and(|m| m != 0 && there(m))
+        })?;
+        for (name, list) in ["intros", "wins"].into_iter().zip(shows) {
+            let known = |w: usize| FIGHTERS.iter().find(|f| f.1 == w && NAMES.iter().any(|n| n.0 == f.0)).map(|f| f.0);
+            let one = |s: fight::Show| {
+                // (somebody who is not in the game is nobody's foe)
+                let foe = s.foe.map(known);
+                (foe != Some(None))
+                    .then(|| json!({"act": s.act, "foe": foe.flatten(), "text": s.text, "shots": s.shots}))
+            };
+            v[name] = list.into_iter().filter_map(one).collect();
+        }
         v["head"] = json!(fight::head(&game.exe, skeleton)?);
         v["profile"] = json!(profile(&game.exe, id)?);
         v["skeleton"] = json!(character::skeleton(&game.exe, skeleton)?);
