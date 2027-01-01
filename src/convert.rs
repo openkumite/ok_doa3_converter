@@ -713,6 +713,12 @@ fn smashes(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8]) -> Res
     let mut twins: Vec<(Thing, usize, Vec<Drawn>)> = vec![];
     if id == "hn2" {
         let x = xpr::parse(file)?;
+        let drawn = |object| plain[0].iter().find(|d| d.object == object).context("no window");
+        let (thing, tracks) = window(drawn(WINDOW)?, floor.high);
+        ends.push((out.len(), drawn(WINDOW)?.clone()));
+        out.push(Smash { thing, breaks: true, pieces: Some((sets.len(), [0.; 2])), heard: vec![] });
+        kinds.push((thing.at, vec![]));
+        sets.push(tracks);
         for object in LETTERS {
             let whole = plain[0].iter().find(|d| d.object == object).context("no sign")?;
             let (thing, tracks) = burst(&x, whole, (object - LETTERS[0]) / 2, floor.high);
@@ -847,57 +853,125 @@ fn debris(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8], floor: 
 
 /// The four letters of the sign on the tower over the street; after each the same one broken.
 const LETTERS: [usize; 4] = [84, 86, 88, 90];
+/// A frame's fall gathers so much.
+const PULL: f32 = 9.8 / 3600.;
+/// The tower's window over the street, and the pieces of its glass.
+const WINDOW: usize = 17;
+const SHARDS: std::ops::Range<usize> = 26..84;
 /// What is left of their tubes.
 const TUBES: std::ops::Range<usize> = 93..135;
 
 /// Letter `k` of the sign, and what becomes of it: the broken one, and its tubes, which fly off and come to lie on the
 /// street. (The disc has the models; how they fly is made here.)
 fn burst(x: &Xpr, whole: &Drawn, k: usize, street: f32) -> (Thing, Vec<Track>) {
-    const PULL: f32 = 9.8 / 3600.;
     let points = || x.objects[whole.object].parts.iter().flat_map(|p| &p.pos);
     let end = |i: usize, f: fn(f32, f32) -> f32| points().map(|p| p[i] + whole.matrix[12 + i]).reduce(f).unwrap_or(0.);
     let [low, high] = [f32::min, f32::max].map(|f| [0, 1, 2].map(|i| end(i, f)));
     let mid = [0, 1, 2].map(|i| (low[i] + high[i]) / 2.);
     let broken = Drawn { object: whole.object + 1, pictures: vec![], ..whole.clone() };
     let mut tracks = vec![Track { object: broken.object, keys: vec![Some(broken); PIECES] }];
-    // (every fourth one, twice)
-    for (n, object) in TUBES.chain(TUBES).enumerate().filter(|t| t.0 % 4 == k) {
-        // 0 to 1, always the same
-        let any = |i: usize| ((n * 7 + i) as f32 * 0.618_034).fract();
-        let mut at = [high[0], low[1] + any(0) * (high[1] - low[1]), low[2] + any(1) * (high[2] - low[2])];
+    // (every fourth one)
+    for (n, object) in TUBES.enumerate().filter(|t| t.0 % 4 == k) {
+        let any = |i: usize| any(n * 7 + i);
+        let at = [high[0], low[1] + any(0) * (high[1] - low[1]), low[2] + any(1) * (high[2] - low[2])];
         // (the sign hangs on the wall: away from it)
-        let mut by = [0.01 + 0.07 * any(2), 0.06 * any(3) - 0.02, 0.06 * (any(4) - 0.5)];
-        let mut turn = [0.1 * any(5), 0.25 * (any(6) - 0.5)];
-        let mut angle = [0f32; 2];
-        let mut keys = Vec::with_capacity(PIECES);
-        for _ in 0..PIECES {
-            let ((s, c), (t, d)) = (angle[0].sin_cos(), angle[1].sin_cos());
-            let matrix = [c * d, c * t, -s, 0., -t, d, 0., 0., s * d, s * t, c, 0., at[0], at[1], at[2], 1.];
-            keys.push(Some(Drawn { object, matrix, pictures: vec![], ..whole.clone() }));
-            by[1] -= PULL;
-            (0..3).for_each(|i| at[i] += by[i]);
-            (0..2).for_each(|i| angle[i] += turn[i]);
-            if at[1] < street + 0.03 {
-                (at[1], by, turn) = (street + 0.03, [0.; 3], [0.; 2]);
-                // (flat)
-                angle = if object < 108 { [angle[0], 0.] } else { [angle[0], std::f32::consts::FRAC_PI_2] };
-            }
-        }
-        tracks.push(Track { object, keys });
+        let by = [0.01 + 0.07 * any(2), 0.06 * any(3) - 0.02, 0.06 * (any(4) - 0.5)];
+        tracks.push(thrown(whole, object, 0.5, at, by, [0.1 * any(5), 0.1 * any(6), 0.25 * (any(7) - 0.5)], street));
     }
-    for n in 0..70 {
-        let any = |i: usize| ((n * 11 + i) as f32 * 0.618_034).fract();
-        let from = [high[0], mid[1] + 2. * (any(0) - 0.5), mid[2] + 2. * (any(1) - 0.5)];
-        let by = [0.02 + 0.08 * any(2), 0.14 * any(3) - 0.04, 0.16 * (any(4) - 0.5)];
+    let middle = [high[0], mid[1], mid[2]];
+    tracks.extend(sparks(whole, 170, middle, [1., 3.5, 4.], [0.08, 0.04, 0.], [0.3, 0.44, 0.5]));
+    (Thing { kind: Kind::Letter, at: [mid[0], mid[2]], radius: 0., high: mid[1] }, tracks)
+}
+
+/// A number from 0 to 1, always the same for `n`.
+fn any(n: usize) -> f32 {
+    ((n as f64 * 12.9898).sin().abs() * 43758.5453).fract() as f32
+}
+
+/// So many bright crumbs that fly off round `mid`, `by` so much a frame, each from another place as far as `wide` and
+/// by as much more or less as `more`.
+fn sparks(
+    like: &Drawn,
+    count: usize,
+    mid: [f32; 3],
+    wide: [f32; 3],
+    by: [f32; 3],
+    more: [f32; 3],
+) -> impl Iterator<Item = Track> {
+    (0..count).map(move |n| {
+        let any = |i: usize| any(n * 11 + i);
+        let from: [f32; 3] = std::array::from_fn(|i| mid[i] + wide[i] * (any(i) - 0.5));
+        let by: [f32; 3] = std::array::from_fn(|i| by[i] + more[i] * (any(3 + i) - 0.5));
+        let (size, life) = (1. + 1.4 * any(6) * any(6), 60. + 90. * any(7));
         let key = |t: usize| {
             let (t, mut matrix) = (t as f32, crate::stage::moved(from));
             (0..3).for_each(|i| matrix[12 + i] += by[i] * t);
             matrix[13] -= PULL * t * t / 2.;
-            (t < 40. + 60. * any(5)).then(|| Drawn { object: GLEAM, matrix, pictures: vec![], ..whole.clone() })
+            // (streaks)
+            (matrix[0], matrix[5], matrix[10]) = (0.5 * size, 1.7 * size, size);
+            (t < life).then(|| Drawn { object: GLEAM, matrix, pictures: vec![], ..like.clone() })
         };
-        tracks.push(Track { object: GLEAM, keys: (0..PIECES).map(key).collect() });
+        Track { object: GLEAM, keys: (0..PIECES).map(key).collect() }
+    })
+}
+
+/// What flies off at `at`, `by` so much a frame and turning by `turn` (round x, y and z), and lies on the street then.
+fn thrown(
+    like: &Drawn,
+    object: usize,
+    size: f32,
+    mut at: [f32; 3],
+    mut by: [f32; 3],
+    mut turn: [f32; 3],
+    street: f32,
+) -> Track {
+    let mut angle = [0f32; 3];
+    let mut keys = Vec::with_capacity(PIECES);
+    for _ in 0..PIECES {
+        let [(a, b), (s, c), (t, d)] = angle.map(f32::sin_cos);
+        // round z, then x, then y
+        let turned = |[x, y, z]: [f32; 3]| {
+            let (x, y) = (x * d - y * t, x * t + y * d);
+            let (y, z) = (y * b - z * a, y * a + z * b);
+            [x * c + z * s, y, z * c - x * s].map(|v| v * size)
+        };
+        let [i, j, k] = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(turned);
+        let matrix = [i[0], i[1], i[2], 0., j[0], j[1], j[2], 0., k[0], k[1], k[2], 0., at[0], at[1], at[2], 1.];
+        keys.push(Some(Drawn { object, matrix, pictures: vec![], ..like.clone() }));
+        by[1] -= PULL;
+        (0..3).for_each(|i| at[i] += by[i]);
+        (0..3).for_each(|i| angle[i] += turn[i]);
+        if at[1] < street + 0.03 {
+            (at[1], by, turn) = (street + 0.03, [0.; 3], [0.; 3]);
+            // (flat)
+            let flat = std::f32::consts::FRAC_PI_2;
+            angle = match object {
+                o if SHARDS.contains(&o) => [flat, angle[1], 0.],
+                108.. => [0., angle[1], flat],
+                _ => [0., angle[1], 0.],
+            };
+        }
     }
-    (Thing { kind: Kind::Letter, at: [mid[0], mid[2]], radius: 0., high: mid[1] }, tracks)
+    Track { object, keys }
+}
+
+/// The tower's window as somebody falls out of it: its glass and bars come down round them, all the way to the street.
+fn window(whole: &Drawn, street: f32) -> (Thing, Vec<Track>) {
+    let (wide, low, high, out) = (4., 1.3, 7., -18.);
+    // (the shards twice, the bars, small ones, and crumbs)
+    let shards = SHARDS.chain(SHARDS).map(|o| (o, 1.));
+    let small = (0..160).map(|n| (SHARDS.start + n % SHARDS.len(), 0.15 + 0.3 * any(n)));
+    let all = shards.chain(TUBES.map(|o| (o, 1.))).chain(small);
+    let tracks = all.enumerate().map(|(n, (object, size))| {
+        let any = |i: usize| any(n * 9 + i);
+        let at = [wide * (2. * any(0) - 1.), low + (high - low) * any(1), out - any(2)];
+        let by = [0.16 * (any(3) - 0.5), 0.05 - 0.45 * any(4), -0.02 - 0.3 * any(5) * any(5)];
+        let turn = [6, 7, 8].map(|i| 0.24 * (any(i) - 0.5));
+        thrown(whole, object, size, at, by, turn, street)
+    });
+    let middle = [0., (low + high) / 2., out - 0.5];
+    let crumbs = sparks(whole, 420, middle, [2. * wide, high - low, 3.], [0., -0.14, -0.12], [0.24, 0.44, 0.3]);
+    (Thing { kind: Kind::Pane, at: [0., out], radius: 0., high: 4. }, tracks.chain(crumbs).collect())
 }
 
 /// Whether two things are the same in two places, by their first pieces.
@@ -1023,6 +1097,7 @@ fn animate(g: &mut Gltf, name: &str, times: &[f32], channels: Vec<(usize, &str, 
 /// The things a stage draws as nodes: still ones, and moving ones with their animation; how many move.
 fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize> {
     let mut points: [Option<usize>; 3] = [None; 3];
+    let foggy = life.tracks.iter().filter(|t| t.object < SPARK).any(|t| t.keys.iter().flatten().any(|d| !d.lit.clear));
     // moving smoothly, or coming and going (kept as steps)
     let mut moves = [Vec::new(), Vec::new()];
     let mut moving = 0;
@@ -1107,6 +1182,10 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
         let still = !gone && t.keys[life.over..].iter().flatten().all(|k| k.matrix == first.matrix);
         moving += usize::from(!still || extras != json!({}));
         let mut node = json!({"name": name, "mesh": mesh});
+        // (where only some are in the fog)
+        if first.lit.clear && foggy {
+            extras["clear"] = json!(1);
+        }
         if extras != json!({}) {
             node["extras"] = extras;
         }

@@ -87,9 +87,10 @@ const PROFILED: [&str; 17] = [
     "kte",
 ];
 
-/// Places below others, drawn from the same files: id, name, stage, its part. (Lorelei's 1 and 2 are narrow ledges on
-/// the way down)
-const LOWER: [(&str, &str, &str, u32); 6] = [
+/// Places below others, drawn from the same files: id, name, stage, its part.
+const LOWER: [(&str, &str, &str, u32); 8] = [
+    ("cas1", "Lorelei (Roof)", "cas", 1),
+    ("cas2", "Lorelei (Terrace)", "cas", 2),
     ("cas3", "Lorelei (Courtyard)", "cas", 3),
     ("cas4", "Lorelei (Hall)", "cas", 4),
     ("hon1", "DOATEC HK (Laboratory)", "hon", 1),
@@ -97,9 +98,12 @@ const LOWER: [(&str, &str, &str, u32); 6] = [
     ("hl22", "Lost World (Falls)", "hl2", 2),
     ("jc32", "Azuchi (Statues)", "jc3", 2),
 ];
-/// Who goes over an edge falls from .. to one of .. and loses so much (0x2036A8, 0xA59F0).
-const FALLS: [(&str, &[&str], u32); 7] = [
-    ("cas", &["cas3"], 30),
+/// Who goes over an edge falls from .. to one of .. and loses so much (0x2036A8, 0xA59F0). Lorelei's landings: 0x203720
+/// on the roof, 0x203750 in the courtyard; the terrace lies below the roof's other edge.
+const FALLS: [(&str, &[&str], u32); 9] = [
+    ("cas", &["cas1"], 30),
+    ("cas1", &["cas3", "cas2"], 40),
+    ("cas2", &["cas3"], 40),
     ("cas3", &["cas4"], 40),
     ("hon", &["hon1", "hn2"], 50),
     ("hil", &["hl21", "hl22"], 40),
