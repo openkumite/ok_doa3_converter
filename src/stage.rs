@@ -64,6 +64,8 @@ const SOUNDS: [(u32, Sound); 6] = [
 pub const EFFECT: usize = 1000;
 pub const SPARK: usize = 2000;
 pub const FLAKES: usize = 2001;
+/// A white spark.
+pub const GLEAM: usize = 2002;
 /// The constructors of the executable's own objects: a table of functions.
 const CONSTRUCTORS: std::ops::Range<u32> = 0x21_9654..0x21_96f4;
 const ATEXIT: u32 = 0x18e9c6;
@@ -385,6 +387,8 @@ pub enum Kind {
     Panel,
     /// Not there before: what comes down with those who fall into the stage.
     Debris,
+    /// A letter of a neon sign that bursts as somebody falls past it (its height is that of its middle).
+    Letter,
 }
 
 /// A pillar, a tree, a rock: where it stands (x, z), how thick and how high it is.
@@ -422,7 +426,7 @@ pub struct Track {
     pub keys: Vec<Option<Drawn>>,
 }
 
-fn moved(o: [f32; 3]) -> [f32; 16] {
+pub fn moved(o: [f32; 3]) -> [f32; 16] {
     [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, o[0], o[1], o[2], 1.0]
 }
 

@@ -5,7 +5,7 @@ use crate::disc::{Disc, Entry, Xbe};
 use crate::gltf::{Gltf, Prim};
 use crate::motion::{self, Motion};
 use crate::stage::{
-    Drawn, EFFECT, FLAKES, Facing, Floor, Heard, Kind, Light, Play, SPARK, Stage, Thing, Track, follow,
+    Drawn, EFFECT, FLAKES, Facing, Floor, GLEAM, Heard, Kind, Light, Play, SPARK, Stage, Thing, Track, follow,
 };
 use crate::xpr::{self, Material, Object, Texture, Xpr};
 use anyhow::{Context, Result};
@@ -711,6 +711,18 @@ fn smashes(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8]) -> Res
     let mut kinds: Vec<([f32; 2], Vec<Vec<usize>>)> = vec![([0.; 2], vec![]); sets.len()];
     // of each that breaks: its thing, its set, and its own pieces at first
     let mut twins: Vec<(Thing, usize, Vec<Drawn>)> = vec![];
+    if id == "hn2" {
+        let x = xpr::parse(file)?;
+        for object in LETTERS {
+            let whole = plain[0].iter().find(|d| d.object == object).context("no sign")?;
+            let (thing, tracks) = burst(&x, whole, (object - LETTERS[0]) / 2, floor.high);
+            ends.push((out.len(), whole.clone()));
+            out.push(Smash { thing, breaks: true, pieces: Some((sets.len(), [0.; 2])), heard: vec![] });
+            kinds.push((thing.at, vec![]));
+            sets.push(tracks);
+        }
+    }
+    let before = out.len();
     for (i, thing) in all.into_iter().enumerate() {
         let mut s = stage.clone();
         let breaks = if thing.kind == Kind::Panel {
@@ -738,7 +750,7 @@ fn smashes(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8]) -> Res
             let now = s.frame()?;
             if breaks && n == 1 {
                 let lost = |d: &&Drawn| !now.iter().any(|n| same(n, d)) && plain[2].iter().any(|n| same(n, d));
-                ends.extend(p.iter().filter(lost).map(|d| (i, d.clone())));
+                ends.extend(p.iter().filter(lost).map(|d| (before + i, d.clone())));
             }
             frames.push(surplus(now, p, thing.at));
         }
@@ -831,6 +843,61 @@ fn debris(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8], floor: 
         all.push(tracks);
     }
     Ok(all)
+}
+
+/// The four letters of the sign on the tower over the street; after each the same one broken.
+const LETTERS: [usize; 4] = [84, 86, 88, 90];
+/// What is left of their tubes.
+const TUBES: std::ops::Range<usize> = 93..135;
+
+/// Letter `k` of the sign, and what becomes of it: the broken one, and its tubes, which fly off and come to lie on the
+/// street. (The disc has the models; how they fly is made here.)
+fn burst(x: &Xpr, whole: &Drawn, k: usize, street: f32) -> (Thing, Vec<Track>) {
+    const PULL: f32 = 9.8 / 3600.;
+    let points = || x.objects[whole.object].parts.iter().flat_map(|p| &p.pos);
+    let end = |i: usize, f: fn(f32, f32) -> f32| points().map(|p| p[i] + whole.matrix[12 + i]).reduce(f).unwrap_or(0.);
+    let [low, high] = [f32::min, f32::max].map(|f| [0, 1, 2].map(|i| end(i, f)));
+    let mid = [0, 1, 2].map(|i| (low[i] + high[i]) / 2.);
+    let broken = Drawn { object: whole.object + 1, pictures: vec![], ..whole.clone() };
+    let mut tracks = vec![Track { object: broken.object, keys: vec![Some(broken); PIECES] }];
+    // (every fourth one, twice)
+    for (n, object) in TUBES.chain(TUBES).enumerate().filter(|t| t.0 % 4 == k) {
+        // 0 to 1, always the same
+        let any = |i: usize| ((n * 7 + i) as f32 * 0.618_034).fract();
+        let mut at = [high[0], low[1] + any(0) * (high[1] - low[1]), low[2] + any(1) * (high[2] - low[2])];
+        // (the sign hangs on the wall: away from it)
+        let mut by = [0.01 + 0.07 * any(2), 0.06 * any(3) - 0.02, 0.06 * (any(4) - 0.5)];
+        let mut turn = [0.1 * any(5), 0.25 * (any(6) - 0.5)];
+        let mut angle = [0f32; 2];
+        let mut keys = Vec::with_capacity(PIECES);
+        for _ in 0..PIECES {
+            let ((s, c), (t, d)) = (angle[0].sin_cos(), angle[1].sin_cos());
+            let matrix = [c * d, c * t, -s, 0., -t, d, 0., 0., s * d, s * t, c, 0., at[0], at[1], at[2], 1.];
+            keys.push(Some(Drawn { object, matrix, pictures: vec![], ..whole.clone() }));
+            by[1] -= PULL;
+            (0..3).for_each(|i| at[i] += by[i]);
+            (0..2).for_each(|i| angle[i] += turn[i]);
+            if at[1] < street + 0.03 {
+                (at[1], by, turn) = (street + 0.03, [0.; 3], [0.; 2]);
+                // (flat)
+                angle = if object < 108 { [angle[0], 0.] } else { [angle[0], std::f32::consts::FRAC_PI_2] };
+            }
+        }
+        tracks.push(Track { object, keys });
+    }
+    for n in 0..70 {
+        let any = |i: usize| ((n * 11 + i) as f32 * 0.618_034).fract();
+        let from = [high[0], mid[1] + 2. * (any(0) - 0.5), mid[2] + 2. * (any(1) - 0.5)];
+        let by = [0.02 + 0.08 * any(2), 0.14 * any(3) - 0.04, 0.16 * (any(4) - 0.5)];
+        let key = |t: usize| {
+            let (t, mut matrix) = (t as f32, crate::stage::moved(from));
+            (0..3).for_each(|i| matrix[12 + i] += by[i] * t);
+            matrix[13] -= PULL * t * t / 2.;
+            (t < 40. + 60. * any(5)).then(|| Drawn { object: GLEAM, matrix, pictures: vec![], ..whole.clone() })
+        };
+        tracks.push(Track { object: GLEAM, keys: (0..PIECES).map(key).collect() });
+    }
+    (Thing { kind: Kind::Letter, at: [mid[0], mid[2]], radius: 0., high: mid[1] }, tracks)
 }
 
 /// Whether two things are the same in two places, by their first pieces.
@@ -955,7 +1022,7 @@ fn animate(g: &mut Gltf, name: &str, times: &[f32], channels: Vec<(usize, &str, 
 
 /// The things a stage draws as nodes: still ones, and moving ones with their animation; how many move.
 fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize> {
-    let mut points: [Option<usize>; 2] = [None; 2];
+    let mut points: [Option<usize>; 3] = [None; 3];
     // moving smoothly, or coming and going (kept as steps)
     let mut moves = [Vec::new(), Vec::new()];
     let mut moving = 0;
@@ -969,16 +1036,19 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
         let Some(first) = t.keys[life.over..].iter().step_by(STEP).flatten().next() else { continue };
         let (name, mesh) = if t.object >= SPARK {
             let snow = t.object == FLAKES;
-            let mesh = match points[usize::from(snow)] {
+            let mesh = match points[t.object - SPARK] {
                 Some(m) => m,
                 None if snow => {
                     let Source { x, pictures, .. } = &mut sources[0];
                     let flake = picture(g, &x.textures, FLAKE, pictures)?;
                     g.add_points("flakes", &life.flakes, [1.0; 4], Some(flake))
                 }
-                None => g.add_points("spark", &[[0.0; 3]], [1.0, 0.53, 0.0, 1.0], None),
+                None => {
+                    let color = if t.object == GLEAM { [1.0; 4] } else { [1.0, 0.53, 0.0, 1.0] };
+                    g.add_points("spark", &[[0.0; 3]], color, None)
+                }
             };
-            points[usize::from(snow)] = Some(mesh);
+            points[t.object - SPARK] = Some(mesh);
             (if snow { "flakes" } else { "spark" }.into(), mesh)
         } else {
             let of = t.object / EFFECT;
