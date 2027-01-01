@@ -5,7 +5,7 @@ use crate::disc::{Disc, Entry, Xbe};
 use crate::gltf::{Gltf, Prim};
 use crate::motion::{self, Motion};
 use crate::stage::{
-    Drawn, EFFECT, FLAKES, Facing, Floor, GLEAM, Heard, Kind, Light, Play, SPARK, Stage, Thing, Track, follow,
+    Drawn, EFFECT, FLAKES, Facing, Floor, Heard, Kind, Light, Play, SPARK, Stage, Thing, Track, follow,
 };
 use crate::xpr::{self, Material, Object, Texture, Xpr};
 use anyhow::{Context, Result};
@@ -857,7 +857,10 @@ const LETTERS: [usize; 4] = [84, 86, 88, 90];
 const PULL: f32 = 9.8 / 3600.;
 /// The tower's window over the street, and the pieces of its glass.
 const WINDOW: usize = 17;
-const SHARDS: std::ops::Range<usize> = 26..84;
+const SHARDS: std::ops::Range<usize> = 26..79;
+/// The crumbs of it, and of the sign's neon.
+const CRUMBS: [usize; 3] = [7, 8, 9];
+const NEON: [usize; 8] = [7, 79, 8, 80, 9, 81, 82, 83];
 /// What is left of their tubes.
 const TUBES: std::ops::Range<usize> = 93..135;
 
@@ -879,7 +882,8 @@ fn burst(x: &Xpr, whole: &Drawn, k: usize, street: f32) -> (Thing, Vec<Track>) {
         tracks.push(thrown(whole, object, 0.5, at, by, [0.1 * any(5), 0.1 * any(6), 0.25 * (any(7) - 0.5)], street));
     }
     let middle = [high[0], mid[1], mid[2]];
-    tracks.extend(sparks(whole, 170, middle, [1., 3.5, 4.], [0.08, 0.04, 0.], [0.3, 0.44, 0.5]));
+    let by = [0.08, 0.04, 0.];
+    tracks.extend(crumbs(whole, &NEON, 170, middle, [1., 3.5, 4.], by, [0.3, 0.44, 0.5], street));
     (Thing { kind: Kind::Letter, at: [mid[0], mid[2]], radius: 0., high: mid[1] }, tracks)
 }
 
@@ -888,30 +892,31 @@ fn any(n: usize) -> f32 {
     ((n as f64 * 12.9898).sin().abs() * 43758.5453).fract() as f32
 }
 
-/// So many bright crumbs that fly off round `mid`, `by` so much a frame, each from another place as far as `wide` and
-/// by as much more or less as `more`.
-fn sparks(
-    like: &Drawn,
+/// So many crumbs, each one of `objects`, that fly off round `mid`, `by` so much a frame, each from another place as far
+/// as `wide` and by as much more or less as `more`.
+#[allow(clippy::too_many_arguments)]
+fn crumbs<'a>(
+    like: &'a Drawn,
+    objects: &'a [usize],
     count: usize,
     mid: [f32; 3],
     wide: [f32; 3],
     by: [f32; 3],
     more: [f32; 3],
-) -> impl Iterator<Item = Track> {
+    street: f32,
+) -> impl Iterator<Item = Track> + 'a {
     (0..count).map(move |n| {
         let any = |i: usize| any(n * 11 + i);
         let from: [f32; 3] = std::array::from_fn(|i| mid[i] + wide[i] * (any(i) - 0.5));
         let by: [f32; 3] = std::array::from_fn(|i| by[i] + more[i] * (any(3 + i) - 0.5));
-        let (size, life) = (1. + 1.4 * any(6) * any(6), 60. + 90. * any(7));
-        let key = |t: usize| {
-            let (t, mut matrix) = (t as f32, crate::stage::moved(from));
-            (0..3).for_each(|i| matrix[12 + i] += by[i] * t);
-            matrix[13] -= PULL * t * t / 2.;
-            // (streaks)
-            (matrix[0], matrix[5], matrix[10]) = (0.5 * size, 1.7 * size, size);
-            (t < life).then(|| Drawn { object: GLEAM, matrix, pictures: vec![], ..like.clone() })
-        };
-        Track { object: GLEAM, keys: (0..PIECES).map(key).collect() }
+        let turn = [6, 7, 8].map(|i| 0.5 * (any(i) - 0.5));
+        let mut t = thrown(like, objects[n % objects.len()], 1.8 + any(9), from, by, turn, street);
+        // (they do not stay on the street)
+        let lies = |d: &Option<Drawn>| d.as_ref().is_some_and(|d| d.matrix[13] < street + 0.04);
+        if let Some(k) = t.keys.iter().position(lies) {
+            t.keys.iter_mut().skip(k + 12).for_each(|d| *d = None);
+        }
+        t
     })
 }
 
@@ -947,7 +952,7 @@ fn thrown(
             let flat = std::f32::consts::FRAC_PI_2;
             angle = match object {
                 o if SHARDS.contains(&o) => [flat, angle[1], 0.],
-                108.. => [0., angle[1], flat],
+                79..84 | 108.. => [0., angle[1], flat],
                 _ => [0., angle[1], 0.],
             };
         }
@@ -970,7 +975,8 @@ fn window(whole: &Drawn, street: f32) -> (Thing, Vec<Track>) {
         thrown(whole, object, size, at, by, turn, street)
     });
     let middle = [0., (low + high) / 2., out - 0.5];
-    let crumbs = sparks(whole, 420, middle, [2. * wide, high - low, 3.], [0., -0.14, -0.12], [0.24, 0.44, 0.3]);
+    let wide = [2. * wide, high - low, 3.];
+    let crumbs = crumbs(whole, &CRUMBS, 420, middle, wide, [0., -0.14, -0.12], [0.24, 0.44, 0.3], street);
     (Thing { kind: Kind::Pane, at: [0., out], radius: 0., high: 4. }, tracks.chain(crumbs).collect())
 }
 
@@ -1096,7 +1102,7 @@ fn animate(g: &mut Gltf, name: &str, times: &[f32], channels: Vec<(usize, &str, 
 
 /// The things a stage draws as nodes: still ones, and moving ones with their animation; how many move.
 fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize> {
-    let mut points: [Option<usize>; 3] = [None; 3];
+    let mut points: [Option<usize>; 2] = [None; 2];
     let foggy = life.tracks.iter().filter(|t| t.object < SPARK).any(|t| t.keys.iter().flatten().any(|d| !d.lit.clear));
     // moving smoothly, or coming and going (kept as steps)
     let mut moves = [Vec::new(), Vec::new()];
@@ -1118,10 +1124,7 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
                     let flake = picture(g, &x.textures, FLAKE, pictures)?;
                     g.add_points("flakes", &life.flakes, [1.0; 4], Some(flake))
                 }
-                None => {
-                    let color = if t.object == GLEAM { [1.0; 4] } else { [1.0, 0.53, 0.0, 1.0] };
-                    g.add_points("spark", &[[0.0; 3]], color, None)
-                }
+                None => g.add_points("spark", &[[0.0; 3]], [1.0, 0.53, 0.0, 1.0], None),
             };
             points[t.object - SPARK] = Some(mesh);
             (if snow { "flakes" } else { "spark" }.into(), mesh)

@@ -64,8 +64,6 @@ const SOUNDS: [(u32, Sound); 6] = [
 pub const EFFECT: usize = 1000;
 pub const SPARK: usize = 2000;
 pub const FLAKES: usize = 2001;
-/// A white spark.
-pub const GLEAM: usize = 2002;
 /// The constructors of the executable's own objects: a table of functions.
 const CONSTRUCTORS: std::ops::Range<u32> = 0x21_9654..0x21_96f4;
 const ATEXIT: u32 = 0x18e9c6;
