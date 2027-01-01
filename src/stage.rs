@@ -5,6 +5,7 @@ use crate::disc::Xbe;
 use crate::x86::{Cpu, EAX, EBX, ECX, EDX, ESI, ESP};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 const MEMORY: usize = 0x400_0000;
 /// The stage's files in memory, past the executable's own.
@@ -260,14 +261,82 @@ const FELL: u32 = 0x48_e60e;
 /// The lights as they are, 0x58 bytes each: type (1 from afar, 2 a lamp), then ambient, diffuse, the way it shines
 /// (up, round: 0x10000 a circle), place, how it fades (1 / (a + b d + c d^2)), how far it reaches.
 const LIGHTS: u32 = 0x85_c6d8;
-/// Whether there is fog, its colour (0 to 255), from where to where.
-const FOG: [u32; 3] = [0x91_0070, 0x91_0078, 0x91_0084];
+/// How each thing is fogged (0: as the stage is), whether the stage is not, the fog's colour (0 to 255), from where to
+/// where.
+const FOG: [u32; 4] = [0x91_0070, 0x91_006c, 0x91_0078, 0x91_0084];
 /// The lower part of the Lost World is a ring of three places: the one drawn as it lies, the one before it and where
 /// that is then.
 const RING: u32 = 0x87_74d0;
 const RING_OLD: u32 = 0x87_75e0;
 const RING_PLACES: u32 = 0x38_6f08;
 const RING_STAGE: u32 = 14;
+
+/// The light on what is drawn without its own colour: what is there anyhow (bytes, blue first).
+const AMBIENT: u32 = 0x91_0090;
+
+/// One light on the scenery.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Lamp {
+    pub color: [f32; 3],
+    /// Towards it if it is far away, else its place.
+    pub at: [f32; 3],
+    /// If it is near: 1 / (a + b d + c d^2), and how far it reaches.
+    pub fades: Option<([f32; 3], f32)>,
+}
+
+/// What lights a thing of the scenery as it is drawn.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Lit {
+    pub ambient: [f32; 3],
+    pub lamps: Vec<Lamp>,
+}
+
+impl Lit {
+    /// The light of all lamps at a place whose surface looks along `n`.
+    pub fn at(&self, p: [f32; 3], n: [f32; 3]) -> [f32; 3] {
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let mut sum = [0.; 3];
+        for l in &self.lamps {
+            let (toward, part) = match l.fades {
+                None => (l.at, 1.),
+                Some((k, reach)) => {
+                    let d: [f32; 3] = std::array::from_fn(|i| l.at[i] - p[i]);
+                    let far = dot(d, d).sqrt().max(1e-3);
+                    let part = if far > reach { 0. } else { 1. / (k[0] + far * (k[1] + far * k[2])).max(1e-3) };
+                    (d.map(|x| x / far), part)
+                }
+            };
+            let part = part * dot(toward, n).max(0.);
+            (0..3).for_each(|i| sum[i] += l.color[i] * part);
+        }
+        sum
+    }
+
+    fn read(c: &Cpu) -> Result<Lit> {
+        let three = |at: u32| Ok::<_, anyhow::Error>([c.f32(at)?, c.f32(at + 4)?, c.f32(at + 8)?]);
+        let mut lamps = vec![];
+        for l in (0..8).map(|i| LIGHTS + 0x58 * i) {
+            let (at, fades) = match c.u32(l)? & 0xff {
+                1 => (toward(c, l)?, None),
+                2 => (three(l + 0x2c)?, Some((three(l + 0x38)?, c.f32(l + 0x44)?))),
+                _ => continue,
+            };
+            let color = three(l + 0x18)?;
+            if color.iter().chain(&at).all(|x| x.is_finite()) && color.iter().any(|x| *x > 0.) {
+                lamps.push(Lamp { color, at, fades });
+            }
+        }
+        let [b, g, r, _] = c.u32(AMBIENT)?.to_le_bytes();
+        Ok(Lit { ambient: [r, g, b].map(|x| f32::from(x) / 255.), lamps })
+    }
+}
+
+/// Towards a light that is far away.
+fn toward(c: &Cpu, l: u32) -> Result<[f32; 3]> {
+    let turn = |v: u32| (v as i16 as f32 / 65536. * std::f32::consts::TAU).sin_cos();
+    let ((up, flat), (x, z)) = (turn(c.u32(l + 0x24)?), turn(c.u32(l + 0x28)?));
+    Ok([x * flat, up, z * flat])
+}
 
 /// What lights a stage's fighters, near where they start.
 pub struct Light {
@@ -344,6 +413,7 @@ pub struct Drawn {
     pub alpha: f32,
     /// the pictures of its materials' first layers now, as numbers in its file
     pub pictures: Vec<Option<usize>>,
+    pub lit: Rc<Lit>,
 }
 
 /// One thing over the frames: where it is drawn and how opaque, if it is.
@@ -433,6 +503,8 @@ pub struct Stage {
     /// How many frames each of its clips lasts, those without an end `u32::MAX`; when one is over.
     clips: Vec<u32>,
     over: BTreeMap<u32, u32>,
+    /// What lit the last thing drawn.
+    lit: Rc<Lit>,
 }
 
 /// A stage plays a clip of its own bank, or stops it.
@@ -471,6 +543,7 @@ impl Stage {
             heard: vec![],
             clips: vec![],
             over: BTreeMap::new(),
+            lit: Rc::default(),
         };
         for at in CONSTRUCTORS.step_by(4) {
             let f = s.cpu.u32(at)?;
@@ -736,7 +809,7 @@ impl Stage {
             for i in 0..self.cpu.u32(SNOW_COUNT)? / CLUSTER.1 {
                 let at = first + 0x34 * i;
                 let o = [self.cpu.f32(at)?, self.cpu.f32(at + 4)? + 1.0, self.cpu.f32(at + 8)?];
-                out.push(Drawn { object: FLAKES, matrix: moved(o), alpha: 1.0, pictures: vec![] });
+                out.push(Drawn { object: FLAKES, matrix: moved(o), alpha: 1.0, pictures: vec![], lit: Rc::default() });
             }
         }
         Ok(out)
@@ -751,13 +824,8 @@ impl Stage {
         for l in (0..8).map(|i| LIGHTS + 0x58 * i) {
             let kind = c.u32(l)? & 0xff;
             let mut color = three(l + 0x18)?;
-            let angles = c.u32(l + 0x24)?;
             let toward = match kind {
-                1 => {
-                    let turn = |v: u32| (v as i16 as f32 / 65536. * std::f32::consts::TAU).sin_cos();
-                    let ((up, flat), (x, z)) = (turn(angles), turn(c.u32(l + 0x28)?));
-                    [x * flat, up, z * flat]
-                }
+                1 => toward(c, l)?,
                 2 => {
                     let (p, k) = (three(l + 0x2c)?, three(l + 0x38)?);
                     let d: [f32; 3] = std::array::from_fn(|i| p[i] - at[i]);
@@ -775,8 +843,8 @@ impl Stage {
         }
         lights.sort_by(|a, b| b.1.iter().sum::<f32>().total_cmp(&a.1.iter().sum()));
         lights.truncate(3);
-        let on = c.u32(FOG[0])? != 0;
-        let fog = (three(FOG[1])?.map(|x| x / 255.), [c.f32(FOG[2])?, c.f32(FOG[2] + 4)?]);
+        let on = c.u32(FOG[0])? != 0 || c.u32(FOG[1])? == 0;
+        let fog = (three(FOG[2])?.map(|x| x / 255.), [c.f32(FOG[3])?, c.f32(FOG[3] + 4)?]);
         Ok(Light { ambient: three(LIGHTS + 8)?, lights, fog: on.then_some(fog).filter(|f| f.1[0] < f.1[1]) })
     }
 
@@ -820,7 +888,7 @@ impl Stage {
     }
 
     fn call(&mut self, f: u32, args: &[u32], out: &mut Vec<Drawn>) -> Result<()> {
-        let Stage { cpu, objects, pictures, seed, heap, each, tick, heard, clips, over, .. } = self;
+        let Stage { cpu, objects, pictures, seed, heap, each, tick, heard, clips, over, lit, .. } = self;
         cpu.fuel = 200_000_000;
         cpu.call(f, args, &mut |c: &mut Cpu| {
             let at = c.eip;
@@ -841,7 +909,11 @@ impl Stage {
                         now.push(if layers > 0 { pictures.get(&c.u32(m + 0x6c)?).copied() } else { None });
                         m += 4 * c.u32(m + 4)?;
                     }
-                    out.push(Drawn { object, matrix, alpha, pictures: now });
+                    let now_lit = Lit::read(c)?;
+                    if **lit != now_lit {
+                        *lit = Rc::new(now_lit);
+                    }
+                    out.push(Drawn { object, matrix, alpha, pictures: now, lit: lit.clone() });
                 }
                 Ok(())
             };
@@ -943,6 +1015,7 @@ impl Stage {
                         matrix: moved([c.f32(p)?, c.f32(p + 4)?, c.f32(p + 8)?]),
                         alpha,
                         pictures: vec![],
+                        lit: Rc::default(),
                     });
                 }
             }
@@ -973,8 +1046,24 @@ mod tests {
     }
 
     #[test]
+    fn lamps_light_what_looks_at_them() {
+        let far = Lamp { color: [1., 0.5, 0.], at: [0., 1., 0.], fades: None };
+        let near = Lamp { color: [0., 0., 1.], at: [0., 2., 0.], fades: Some(([0., 1., 0.], 3.)) };
+        let lit = Lit { ambient: [0.; 3], lamps: vec![far, near] };
+        assert_eq!(lit.at([0.; 3], [0., 1., 0.]), [1., 0.5, 0.5]);
+        assert_eq!(lit.at([0., -2., 0.], [0., 1., 0.]), [1., 0.5, 0.], "out of the near one's reach");
+        assert_eq!(lit.at([0.; 3], [0., -1., 0.]), [0.; 3]);
+    }
+
+    #[test]
     fn things_go_on() {
-        let at = |object, x: f32| Drawn { object, matrix: moved([x, 0.0, 0.0]), alpha: 1.0, pictures: vec![] };
+        let at = |object, x: f32| Drawn {
+            object,
+            matrix: moved([x, 0.0, 0.0]),
+            alpha: 1.0,
+            pictures: vec![],
+            lit: Rc::default(),
+        };
         // two birds, the first of them leaves, and a rock
         let t = follow(vec![
             vec![at(1, 0.0), at(1, 9.0), at(2, 5.0)],
