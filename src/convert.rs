@@ -551,7 +551,16 @@ fn life(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8], x: &mut X
         stage.play(1, 0)?;
         scrolls(x, &before, &uvs(&stage, x)?);
         let had: BTreeSet<usize> = life.tracks.iter().map(|t| t.object).collect();
-        life.tracks.extend(stage.play(0, LOOP + LIFE)?.into_iter().filter(|t| !had.contains(&t.object)));
+        // (each behind what is drawn before it)
+        let mut next = 0;
+        for t in stage.play(0, LOOP + LIFE)? {
+            if had.contains(&t.object) {
+                next = life.tracks.iter().rposition(|o| o.object == t.object).map_or(next, |at| at + 1);
+            } else {
+                life.tracks.insert(next, t);
+                next += 1;
+            }
+        }
         life.flakes = stage.flakes()?;
     }
     Ok(life)

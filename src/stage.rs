@@ -444,13 +444,16 @@ fn encloses(walls: &[([f32; 4], u8)], [x, z]: [f32; 2]) -> bool {
 /// Frames until a new thing may go on where an old one of the same object ended.
 const APART: usize = 4;
 
-/// The draws of each frame as things that go on from frame to frame: one stays the nearest draw of its object.
+/// The draws of each frame as things that go on from frame to frame: one stays the nearest draw of its object. They are
+/// in the order they are drawn in: a neon sign that lights up later is still under the wet road that mirrors it.
 pub fn follow(frames: Vec<Vec<Drawn>>) -> Vec<Track> {
     let count = frames.len();
     let mut tracks: Vec<Track> = Vec::new();
+    let mut order: Vec<usize> = Vec::new();
     let mut of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (f, draws) in frames.into_iter().enumerate() {
         let mut nth: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut next = 0;
         for d in draws {
             let mine = of.entry(d.object).or_default();
             let n = nth.entry(d.object).or_default();
@@ -473,8 +476,10 @@ pub fn follow(frames: Vec<Vec<Drawn>>) -> Vec<Track> {
             let ended = || mine.iter().copied().find(|&t| tracks[t].keys.len() + APART <= f);
             let t = same.or_else(near).or_else(ended).unwrap_or_else(|| {
                 tracks.push(Track { object: d.object, keys: Vec::new() });
+                order.insert(next, tracks.len() - 1);
                 tracks.len() - 1
             });
+            next = order.iter().position(|&o| o == t).map_or(next, |at| at + 1);
             if !mine.contains(&t) {
                 mine.push(t);
             }
@@ -484,7 +489,8 @@ pub fn follow(frames: Vec<Vec<Drawn>>) -> Vec<Track> {
         }
     }
     tracks.iter_mut().for_each(|t| t.keys.resize_with(count, || None));
-    tracks
+    let mut tracks: Vec<_> = tracks.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|t| tracks[t].take()).collect()
 }
 
 #[derive(Clone)]
@@ -1074,5 +1080,8 @@ mod tests {
         assert_eq!(t.len(), 3);
         assert_eq!(xs(&t[0]), [Some(0.0), Some(0.1), None]);
         assert_eq!(xs(&t[1]), [Some(9.0), Some(9.1), Some(9.2)]);
+        // a sign lights up later, drawn before the road that lies over it
+        let t = follow(vec![vec![at(1, 0.0), at(3, 0.0)], vec![at(1, 0.0), at(2, 0.0), at(3, 0.0)]]);
+        assert_eq!(t.iter().map(|t| t.object).collect::<Vec<_>>(), [1, 2, 3]);
     }
 }
