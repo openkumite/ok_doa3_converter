@@ -353,6 +353,90 @@ pub struct Cat {
     pub cloths: Vec<Cloth>,
     /// objects fixed to a bone: (bone, object, frame in the bone's)
     pub props: Vec<(usize, usize, Frame)>,
+    /// what moves the brows and lids, and the mouth
+    pub faces: [Face; 2],
+}
+
+/// Shapes of a part of the face: per point the head's vertices there, its place, and how far each shape moves it.
+/// Counted in 1/32767 m.
+#[derive(Default)]
+pub struct Face {
+    pub places: Vec<Vec<u16>>,
+    pub base: Vec<[i16; 3]>,
+    pub shapes: Vec<Vec<[i16; 3]>>,
+}
+
+/// How many shapes the tracks tell apart.
+pub const SLOTS: usize = 24;
+
+impl Face {
+    /// Which shape the tracks mean by each number; there is no list of it that we know of. What the voices say at the
+    /// keys tells the vowels, and the shapes lie in the order a, i, u, e, o.
+    pub fn mouth(&self) -> [Option<usize>; SLOTS] {
+        let of = |s: &[[i16; 3]], up: i32| s.iter().map(|d| i32::from(d[1]) * up).max().unwrap_or(0);
+        let (drop, lift) = (|i: usize| of(&self.shapes[i], -1), |i: usize| of(&self.shapes[i], 1));
+        // (only a grin draws the corners up further than it opens)
+        let (grins, rest): (Vec<_>, Vec<_>) = (0..self.shapes.len()).partition(|&i| lift(i) > drop(i));
+        let Some(&a) = rest.first() else { return [None; SLOTS] };
+        let scream = rest.iter().skip(5).copied().find(|&i| 5 * drop(i) > 6 * drop(a));
+        std::array::from_fn(|slot| match slot {
+            0 | 1 => None,
+            4..=7 => rest.get([3, 1, 2, 4][slot - 4]).copied().or(Some(a)),
+            8 => grins.first().copied().or(scream),
+            9 => scream.or(Some(a)),
+            // shortcut: 2 is a small "a" and 10 and on are rare and open the mouth, when one of them looks wrong
+            _ => Some(a),
+        })
+    }
+    /// 1 shuts the eyes, 8 and 9 are the brows.
+    pub fn brows(&self) -> [Option<usize>; SLOTS] {
+        std::array::from_fn(|slot| {
+            [(1, 0), (8, 1), (9, 2)].iter().find(|s| s.0 == slot).map(|s| s.1).filter(|&i| i < self.shapes.len())
+        })
+    }
+    /// The same face for a head whose vertices lie in another order; `same`: the vertex of the other one that one is.
+    pub fn lend(&self, vertices: usize, same: impl Fn(usize) -> Option<usize>) -> Face {
+        let of: HashMap<usize, usize> =
+            self.places.iter().enumerate().flat_map(|(n, l)| l.iter().map(move |&v| (v.into(), n))).collect();
+        let mut places = vec![vec![]; self.places.len()];
+        for v in 0..vertices {
+            if let Some(n) = same(v).and_then(|v| of.get(&v)) {
+                places[*n].push(v as u16);
+            }
+        }
+        Face { places, base: self.base.clone(), shapes: self.shapes.clone() }
+    }
+}
+
+/// The faces' section: channels (0 brows, 2 mouth, 3 chest, 5 and on the hands), each with how many shapes, where its
+/// lists and its places are and where each shape is.
+fn faces(d: &[u8]) -> Result<[Face; 2]> {
+    let word = |o: usize| d.get(o..o + 4).map(|w| u32le(w, 0) as usize).context("a face ends early");
+    let half = |o: usize| d.get(o..o + 2).map(|w| u16le(w, 0)).context("a face ends early");
+    let points = |o: usize, n: usize| -> Result<Vec<[i16; 3]>> {
+        let all = d.get(o..o + 6 * n).context("a face ends early")?;
+        Ok(all.as_chunks::<6>().0.iter().map(|p| [0, 2, 4].map(|i| u16le(p, i) as i16)).collect())
+    };
+    let channel = |n: usize| -> Result<Face> {
+        if n >= word(0)? || word(4 + 4 * n)? >= d.len() {
+            return Ok(Face::default());
+        }
+        let at = word(4 + 4 * n)?;
+        let (count, mut list, base) = (word(at)?, at + word(at + 4)?, at + word(at + 8)?);
+        if count == 0 {
+            return Ok(Face::default());
+        }
+        let points_of = (at + word(at + 12)?).checked_sub(base).context("a face before its places")? / 6;
+        let mut f = Face { base: points(base, points_of)?, ..Face::default() };
+        for _ in 0..points_of {
+            let here = usize::from(half(list)?);
+            f.places.push((1..=here).map(|i| half(list + 2 * i)).collect::<Result<_>>()?);
+            list += 2 + 2 * here;
+        }
+        f.shapes = (0..count).map(|i| points(at + word(at + 12 + 4 * i)?, points_of)).collect::<Result<_>>()?;
+        Ok(f)
+    };
+    Ok([channel(0)?, channel(2)?])
 }
 
 /// The four sections of a `.cat`: lists, physics, faces, seams. Their offsets are stored XORed with a key that starts
@@ -379,7 +463,11 @@ pub fn parse_cat(d: &[u8]) -> Result<Cat> {
         Ok([0, 4, 8].map(|i| f64::from(f32le(d, o + i))))
     };
     let mut cat = Cat::default();
-    let [lists, physics, _, seams] = sections(d)?;
+    let [lists, physics, face, seams] = sections(d)?;
+    // (Hitomi's first costume has an empty one)
+    if let Some(at) = face.filter(|&f| d[f..].starts_with(b"LNK\0")) {
+        cat.faces = faces(d.get(at + 0x20..).context("a face ends early")?)?;
+    }
     if let Some(base) = lists {
         let mut o = base + 4;
         loop {
@@ -943,5 +1031,25 @@ mod tests {
         near(middle.y, norm([0.0, 1.0, 1.0]));
         near(end.o, across.apply([0.0, -1.0, 0.0]));
         near(end.y, across.y);
+    }
+
+    #[test]
+    fn a_face_is_read_and_its_shapes_are_told_apart() {
+        // (one channel: the mouth's; two points at the vertices 3, 9 and 4; two shapes)
+        let words = [9, 0xffff_ffff, 0xffff_ffff, 40, 0, 0, 0, 0, 0, 0u32];
+        let mut d: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        d.extend([2, 20, 32, 44, 56u32].iter().flat_map(|w| w.to_le_bytes()));
+        d.extend([2u16, 3, 9, 1, 4, 0].iter().flat_map(|w| w.to_le_bytes()));
+        let points: [i16; 18] = [1, 2, 3, 4, 5, 6, 0, -900, 0, 0, 100, 0, 0, 500, 0, 0, -20, 0];
+        d.extend(points.iter().flat_map(|w| w.to_le_bytes()));
+        let [brows, mouth] = faces(&d).unwrap();
+        assert!(brows.shapes.is_empty() && brows.mouth() == [None; SLOTS]);
+        assert_eq!((&mouth.places, &mouth.base), (&vec![vec![3, 9], vec![4]], &vec![[1, 2, 3], [4, 5, 6]]));
+        assert_eq!(mouth.shapes, [[[0, -900, 0], [0, 100, 0]], [[0, 500, 0], [0, -20, 0]]]);
+        let slots = mouth.mouth();
+        assert_eq!((slots[0], slots[3], slots[5], slots[8]), (None, Some(0), Some(0), Some(1)));
+        // (the other head's vertex 1 is this one's 9)
+        assert_eq!(mouth.lend(2, |v| (v == 1).then_some(9)).places, [vec![1], vec![]]);
+        assert!(faces(&d[..d.len() - 2]).is_err());
     }
 }

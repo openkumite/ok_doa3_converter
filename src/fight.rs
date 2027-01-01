@@ -19,6 +19,7 @@
 //! - [21] per move its script: which motion it plays and from which frame (`begins`: many moves borrow another's), then
 //!   ops (`length`): 1 waits for a frame, 3 is a sound, 4 / 0x21 starts the hit
 //!   with a list of [19], 5 ends it, `KEPT`: others the fight needs.
+//! - [24] what the face does, by the numbers from 8 on that scripts give: keys for the brows and for the mouth
 
 use crate::disc::{Xbe, f32le, u16le, u32le};
 use anyhow::{Context, Result, ensure};
@@ -43,10 +44,11 @@ const HEADS: u32 = 0x32_edf8;
 /// Per fighter u8: their song.
 const SONGS: u32 = 0x30_6ae0;
 /// 0xE a part of a throw's damage (in the victim's), 0x13 the camera shakes, 0x15 the motion stops for so long,
-/// 0x1A .. 0x1B a hold can catch it, 0x20 the stunned cannot hold, 0x22 / 0x2D how the next hit / counter hit
-/// sounds, 0x23 (in the victim's) there it does, 0x3F / 0x58 one of `CRIES`, 0x51 / 0x52 a step / a body on the floor,
-/// 9 / 0x39 .. 0x3A the next of a string can start.
-const KEPT: [u16; 16] = [9, 0xe, 0x13, 0x15, 0x1a, 0x1b, 0x20, 0x22, 0x23, 0x2d, 0x39, 0x3a, 0x3f, 0x51, 0x52, 0x58];
+/// 0x14 the face plays a track, 0x1A .. 0x1B a hold can catch it, 0x20 the stunned cannot hold, 0x22 / 0x2D how the
+/// next hit / counter hit sounds, 0x23 (in the victim's) there it does, 0x3F / 0x58 one of `CRIES`, 0x51 / 0x52 a step /
+/// a body on the floor, 9 / 0x39 .. 0x3A the next of a string can start.
+const KEPT: [u16; 17] =
+    [9, 0xe, 0x13, 0x14, 0x15, 0x1a, 0x1b, 0x20, 0x22, 0x23, 0x2d, 0x39, 0x3a, 0x3f, 0x51, 0x52, 0x58];
 
 /// How many bytes follow a command's op.
 fn args(op: u8) -> Result<usize> {
@@ -166,6 +168,17 @@ fn begins(d: &[u8], mut at: usize) -> Option<(u16, u16, usize)> {
     Some((word(at + 2)?, word(at + 4)?, at + 6))
 }
 
+/// The faces everybody makes, 8 tracks: at rest, hit, .., a blink. The fighters' own (section [24]) are numbered on.
+const FACES: u32 = 0x2e_f528;
+/// One key of a track: which shape, in how many ticks, how strong it is then.
+type Key = (i16, i16, f32);
+/// A track's keys from the start of `d`; the one that takes no time is the last.
+fn keys(d: &[u8]) -> Result<Vec<Key>> {
+    let all = d.as_chunks::<8>().0.iter().map(|k| (u16le(k, 0) as i16, u16le(k, 2) as i16, f32le(k, 4)));
+    let last = all.clone().position(|k| k.1 == 0).context("a face without an end")?;
+    Ok(all.take(last + 1).collect())
+}
+
 /// What a script says: hits [[from, before, part]..], sounds [[frame, id]..] and `KEPT` ops [[frame, op, number]..], and
 /// the motions it plays, [[from frame, motion, what is added to the frame]..]. A script that goes on with another motion
 /// counts its frames anew; here they go on.
@@ -200,7 +213,7 @@ fn script(d: &[u8], at: usize) -> Script {
                 }
             }
             1 => frame = (i32::from(a) + gone).clamp(0, 0xffff) as u16,
-            3 | 0x3f | 0x58 if quiet => {}
+            3 | 0x14 | 0x3f | 0x58 if quiet => {}
             3 => s.sounds.push([frame, a]),
             0x6900 | 0x6901 => quiet = (op == 0x6900) != (a == 0),
             0x6902 => quiet = false,
@@ -248,7 +261,14 @@ pub fn common(exe: &Xbe, anime: &[u8]) -> Result<Value> {
     let some = |at: u32, n: usize| exe.at(at)?.get(..n).context("the launches end early");
     let launch = |r: &[u8; 12]| json!([u32le(r, 0) as i32, f32le(r, 4), r[8]]);
     let gravity = |r: &[u8; 16]| [0, 4, 8, 12].map(|o| f32le(r, o));
+    let faces = some(FACES, 4 * 8)?.as_chunks::<4>().0.iter().map(|p| {
+        let track = exe.at(u32le(p, 0))?.get(..8).context("a face ends early")?;
+        let keys = |at: u32| if at == 0 { Ok(vec![]) } else { keys(exe.at(at)?) };
+        Ok([keys(u32le(track, 0))?, keys(u32le(track, 4))?])
+    });
+    let faces: Vec<[Vec<Key>; 2]> = faces.collect::<Result<_>>()?;
     Ok(json!({
+        "faces": faces,
         "reactions": reactions(&d.as_chunks::<16>().0.iter().map(|r| &r[..]).collect::<Vec<_>>()),
         "moves": moves, "heads": heads,
         "launches": some(LAUNCHES, 170 * 12)?.as_chunks().0.iter().map(launch).collect::<Vec<_>>(),
@@ -550,6 +570,16 @@ pub fn fighter(d: &[u8]) -> Result<Value> {
         parts.push(list.as_chunks::<3>().0.iter().map(|t| [t[0], t[2]]).collect::<Vec<_>>());
     }
     let [moves, heads] = scripts(d, b.heads[21], 0)?;
+    let said = b.heads[24];
+    let faces = (0..b.word(said)?).map(|i| {
+        let track = b.word(b.word(said + 4)? + 4 * i)?;
+        let keys = |at: usize| match b.word(track + at)? {
+            0 => Ok(vec![]),
+            at => keys(d.get(at..).unwrap_or_default()),
+        };
+        if track == 0 { Ok([vec![], vec![]]) } else { Ok([keys(0)?, keys(4)?]) }
+    });
+    let faces: Vec<_> = faces.collect::<Result<_>>()?;
     Ok(json!({
         "actions": actions, "sets": sets, "attacks": attacks, "throws": pairs(6)?, "holds": pairs(7)?, "stomps": stomps,
         "held": b.records(3, 12)?.into_iter().map(u16s).collect::<Vec<_>>(),
@@ -557,7 +587,7 @@ pub fn fighter(d: &[u8]) -> Result<Value> {
         "reactions": reactions(&b.records(8, 16)?),
         "spheres": spheres, "parts": parts,
         "frames": b.records(20, 12)?.iter().map(|r| u16s(r)).collect::<Vec<_>>(),
-        "moves": moves, "heads": heads,
+        "moves": moves, "heads": heads, "faces": faces,
     }))
 }
 
@@ -598,11 +628,21 @@ mod tests {
         ];
         let s = script(&bytes(&words), 0);
         // (the second motion's fourth frame, and its loop is not followed)
-        assert_eq!((s.sounds, s.more), (vec![[0, 0x1513]], vec![[90, 0x51, 2], [94, 0x51, 3], [96, 0x51, 4]]));
+        assert_eq!(
+            (s.sounds, s.more),
+            (vec![[0, 0x1513]], vec![[0, 0x14, 12], [90, 0x51, 2], [94, 0x51, 3], [96, 0x51, 4]])
+        );
         assert_eq!(s.plays, [(81, 0x1c8, 0), (91, 0x55, -90)]);
     }
 
     fn bytes(words: &[u16]) -> Vec<u8> {
         words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn a_face_ends_with_what_takes_no_time() {
+        let words = [3u16, 8, 0, 0x3f80, 0, 0, 0, 0, 5, 5, 0, 0];
+        assert_eq!(keys(&bytes(&words)).unwrap(), [(3, 8, 1.0), (0, 0, 0.0)]);
+        assert!(keys(&bytes(&words[..4])).is_err());
     }
 }
