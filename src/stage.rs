@@ -261,9 +261,9 @@ const FELL: u32 = 0x48_e60e;
 /// The lights as they are, 0x58 bytes each: type (1 from afar, 2 a lamp), then ambient, diffuse, the way it shines
 /// (up, round: 0x10000 a circle), place, how it fades (1 / (a + b d + c d^2)), how far it reaches.
 const LIGHTS: u32 = 0x85_c6d8;
-/// How each thing is fogged (0: as the stage is), whether the stage is not, the fog's colour (0 to 255), from where to
-/// where.
-const FOG: [u32; 4] = [0x91_0070, 0x91_006c, 0x91_0078, 0x91_0084];
+/// How each thing is fogged (0: as the stage is, 1: by how dense it is, 3: from where to where), whether the stage is
+/// not, the fog's colour (0 to 255), from where to where, how dense.
+const FOG: [u32; 5] = [0x91_0070, 0x91_006c, 0x91_0078, 0x91_0084, 0x91_008c];
 /// The lower part of the Lost World is a ring of three places: the one drawn as it lies, the one before it and where
 /// that is then.
 const RING: u32 = 0x87_74d0;
@@ -289,6 +289,21 @@ pub struct Lamp {
 pub struct Lit {
     pub ambient: [f32; 3],
     pub lamps: Vec<Lamp>,
+    /// It is not in the stage's fog.
+    pub clear: bool,
+}
+
+/// The fog on what is drawn now: its colour, and from where to where it thickens.
+pub type Fog = ([f32; 3], [f32; 2]);
+fn fog(c: &Cpu) -> Result<Option<Fog>> {
+    let how = c.u32(FOG[0])?;
+    if how == 0 && c.u32(FOG[1])? != 0 {
+        return Ok(None);
+    }
+    let three = |at: u32| Ok::<_, anyhow::Error>([c.f32(at)?, c.f32(at + 4)?, c.f32(at + 8)?]);
+    // (a straight line close to 1 - e^(-density x far) where things are half in it at most)
+    let reach = if how == 1 { [0., 1.2 / c.f32(FOG[4])?] } else { [c.f32(FOG[3])?, c.f32(FOG[3] + 4)?] };
+    Ok(Some((three(FOG[2])?.map(|x| x / 255.), reach)).filter(|f| f.1[0] < f.1[1] && f.1[1].is_finite()))
 }
 
 impl Lit {
@@ -327,7 +342,7 @@ impl Lit {
             }
         }
         let [b, g, r, _] = c.u32(AMBIENT)?.to_le_bytes();
-        Ok(Lit { ambient: [r, g, b].map(|x| f32::from(x) / 255.), lamps })
+        Ok(Lit { ambient: [r, g, b].map(|x| f32::from(x) / 255.), lamps, clear: fog(c)?.is_none() })
     }
 }
 
@@ -344,7 +359,7 @@ pub struct Light {
     /// Towards each light, and its colour there; the strongest first.
     pub lights: Vec<([f32; 3], [f32; 3])>,
     /// Colour (0 to 1), from where to where.
-    pub fog: Option<([f32; 3], [f32; 2])>,
+    pub fog: Option<Fog>,
 }
 
 /// What to run: a stage by its number (its place in `convert::STAGES` if it is there), and which part of it.
@@ -385,6 +400,10 @@ pub enum Kind {
     Panel,
     /// Not there before: what comes down with those who fall into the stage.
     Debris,
+    /// A letter of a neon sign that bursts as somebody falls past it (its height is that of its middle).
+    Letter,
+    /// The tower's window, out of which they fall there.
+    Pane,
 }
 
 /// A pillar, a tree, a rock: where it stands (x, z), how thick and how high it is.
@@ -422,7 +441,7 @@ pub struct Track {
     pub keys: Vec<Option<Drawn>>,
 }
 
-fn moved(o: [f32; 3]) -> [f32; 16] {
+pub fn moved(o: [f32; 3]) -> [f32; 16] {
     [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, o[0], o[1], o[2], 1.0]
 }
 
@@ -511,6 +530,8 @@ pub struct Stage {
     over: BTreeMap<u32, u32>,
     /// What lit the last thing drawn.
     lit: Rc<Lit>,
+    /// The fog on the first thing that is in one.
+    fog: Option<Fog>,
 }
 
 /// A stage plays a clip of its own bank, or stops it.
@@ -550,6 +571,7 @@ impl Stage {
             clips: vec![],
             over: BTreeMap::new(),
             lit: Rc::default(),
+            fog: None,
         };
         for at in CONSTRUCTORS.step_by(4) {
             let f = s.cpu.u32(at)?;
@@ -849,9 +871,7 @@ impl Stage {
         }
         lights.sort_by(|a, b| b.1.iter().sum::<f32>().total_cmp(&a.1.iter().sum()));
         lights.truncate(3);
-        let on = c.u32(FOG[0])? != 0 || c.u32(FOG[1])? == 0;
-        let fog = (three(FOG[2])?.map(|x| x / 255.), [c.f32(FOG[3])?, c.f32(FOG[3] + 4)?]);
-        Ok(Light { ambient: three(LIGHTS + 8)?, lights, fog: on.then_some(fog).filter(|f| f.1[0] < f.1[1]) })
+        Ok(Light { ambient: three(LIGHTS + 8)?, lights, fog: fog(c)?.or(self.fog) })
     }
 
     pub fn floor(&mut self) -> Result<Floor> {
@@ -894,7 +914,7 @@ impl Stage {
     }
 
     fn call(&mut self, f: u32, args: &[u32], out: &mut Vec<Drawn>) -> Result<()> {
-        let Stage { cpu, objects, pictures, seed, heap, each, tick, heard, clips, over, lit, .. } = self;
+        let Stage { cpu, objects, pictures, seed, heap, each, tick, heard, clips, over, lit, fog: seen_fog, .. } = self;
         cpu.fuel = 200_000_000;
         cpu.call(f, args, &mut |c: &mut Cpu| {
             let at = c.eip;
@@ -914,6 +934,9 @@ impl Stage {
                         let layers = c.u32(m + 0x68)?;
                         now.push(if layers > 0 { pictures.get(&c.u32(m + 0x6c)?).copied() } else { None });
                         m += 4 * c.u32(m + 4)?;
+                    }
+                    if seen_fog.is_none() {
+                        *seen_fog = fog(c)?;
                     }
                     let now_lit = Lit::read(c)?;
                     if **lit != now_lit {
@@ -1043,6 +1066,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fog_of_a_thing_or_of_the_stage() -> Result<()> {
+        let mut c = Cpu::new(MEMORY);
+        let mut set = |how: u32, off: u32| -> Result<Option<Fog>> {
+            let range = [255f32, 0., 51., 7., 65., 0.01].map(f32::to_bits);
+            let to = [FOG[2], FOG[2] + 4, FOG[2] + 8, FOG[3], FOG[3] + 4, FOG[4]];
+            to.into_iter().zip(range).chain([(FOG[0], how), (FOG[1], off)]).try_for_each(|(a, v)| c.store(a, 4, v))?;
+            fog(&c)
+        };
+        assert_eq!(set(0, 1)?, None);
+        assert_eq!(set(0, 0)?, Some(([1., 0., 0.2], [7., 65.])));
+        assert_eq!(set(3, 1)?, Some(([1., 0., 0.2], [7., 65.])));
+        assert!(set(1, 1)?.is_some_and(|f| f.1[0] == 0. && (f.1[1] - 120.).abs() < 0.1));
+        Ok(())
+    }
+
+    #[test]
     fn walls_all_round() {
         let ring =
             [([-1., -1., 1., -1.], 10), ([1., -1., 1., 1.], 12), ([1., 1., -1., 1.], 10), ([-1., 1., -1., -1.], 20)];
@@ -1055,7 +1094,7 @@ mod tests {
     fn lamps_light_what_looks_at_them() {
         let far = Lamp { color: [1., 0.5, 0.], at: [0., 1., 0.], fades: None };
         let near = Lamp { color: [0., 0., 1.], at: [0., 2., 0.], fades: Some(([0., 1., 0.], 3.)) };
-        let lit = Lit { ambient: [0.; 3], lamps: vec![far, near] };
+        let lit = Lit { ambient: [0.; 3], lamps: vec![far, near], clear: false };
         assert_eq!(lit.at([0.; 3], [0., 1., 0.]), [1., 0.5, 0.5]);
         assert_eq!(lit.at([0., -2., 0.], [0., 1., 0.]), [1., 0.5, 0.], "out of the near one's reach");
         assert_eq!(lit.at([0.; 3], [0., -1., 0.]), [0.; 3]);
