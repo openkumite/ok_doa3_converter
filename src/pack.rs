@@ -320,11 +320,18 @@ fn bank(game: &Game, e: &Entry, out: &dyn Vfs) -> Result<usize> {
 pub const HEARD: u32 = 2400;
 pub const AGAIN: u32 = 600;
 
+/// The bank of an arena; one without is heard with that of the place it belongs to.
+fn own_bank(game: &Game, id: &str) -> Result<Vec<u8>> {
+    let read = |id: &str| game.read(&format!("sound/env_se/env_{id}.wva"));
+    read(id).or_else(|e| PLACES.iter().find(|p| id.starts_with(p.0)).map_or(Err(e), |p| read(p.1)))
+}
+const PLACES: [(&str, &str); 5] = [("hn", "hon"), ("hon", "hon"), ("jc", "jcs"), ("hl", "hil"), ("be", "bea")];
+
 /// An arena's own sounds: what goes on by itself, not what the fighters break or fall into.
 fn ambience(game: &Game, e: &Entry, part: u32, effects: &[u8], out: &dyn Vfs) -> Result<Vec<serde_json::Value>> {
     let id = stem(&e.path).trim_start_matches("stg");
     // (the disc has none for some)
-    let Ok(d) = game.read(&format!("sound/env_se/env_{id}.wva")) else { return Ok(vec![]) };
+    let Ok(d) = own_bank(game, id) else { return Ok(vec![]) };
     let count = u32le(&d, 0) as usize;
     ensure!(4 + 4 * count <= d.len(), "a bad clip count");
     let mut clips = Vec::new();
@@ -369,7 +376,7 @@ fn ambience(game: &Game, e: &Entry, part: u32, effects: &[u8], out: &dyn Vfs) ->
 
 /// What stands in an arena by itself, and what becomes of it when somebody is thrown at it.
 fn things(game: &Game, id: &str, all: &[convert::Smash], out: &dyn Vfs) -> Result<Vec<serde_json::Value>> {
-    let own = game.read(&format!("sound/env_se/env_{id}.wva"));
+    let own = own_bank(game, id);
     let one = |s: &convert::Smash| {
         let mut heard = vec![];
         for h in &s.heard {

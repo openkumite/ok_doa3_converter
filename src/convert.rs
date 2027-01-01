@@ -723,7 +723,10 @@ fn smashes(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8]) -> Res
             let whole = plain[0].iter().find(|d| d.object == object).context("no sign")?;
             let (thing, tracks) = burst(&x, whole, (object - LETTERS[0]) / 2, floor.high);
             ends.push((out.len(), whole.clone()));
-            out.push(Smash { thing, breaks: true, pieces: Some((sets.len(), [0.; 2])), heard: vec![] });
+            // (one crash for all of them, from the first on)
+            let crash = Heard { tick: 0, clip: 1, volume: 1. };
+            let heard = if object == LETTERS[0] { vec![crash] } else { vec![] };
+            out.push(Smash { thing, breaks: true, pieces: Some((sets.len(), [0.; 2])), heard });
             kinds.push((thing.at, vec![]));
             sets.push(tracks);
         }
