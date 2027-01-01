@@ -46,9 +46,10 @@ const SONGS: u32 = 0x30_6ae0;
 /// 0xE a part of a throw's damage (in the victim's), 0x13 the camera shakes, 0x15 the motion stops for so long,
 /// 0x14 the face plays a track, 0x1A .. 0x1B a hold can catch it, 0x20 the stunned cannot hold, 0x22 / 0x2D how the
 /// next hit / counter hit sounds, 0x23 (in the victim's) there it does, 0x3F / 0x58 one of `CRIES`, 0x51 / 0x52 a step /
-/// a body on the floor, 9 / 0x39 .. 0x3A the next of a string can start.
-const KEPT: [u16; 17] =
-    [9, 0xe, 0x13, 0x14, 0x15, 0x1a, 0x1b, 0x20, 0x22, 0x23, 0x2d, 0x39, 0x3a, 0x3f, 0x51, 0x52, 0x58];
+/// a body on the floor, 9 / 0x39 .. 0x3A the next of a string can start, 0xA the other foot is ahead in the next motion,
+/// 0x33 left and right change places in this one.
+const KEPT: [u16; 19] =
+    [9, 0xa, 0xe, 0x13, 0x14, 0x15, 0x1a, 0x1b, 0x20, 0x22, 0x23, 0x2d, 0x33, 0x39, 0x3a, 0x3f, 0x51, 0x52, 0x58];
 
 /// How many bytes follow a command's op.
 fn args(op: u8) -> Result<usize> {
@@ -153,19 +154,24 @@ fn u16s(d: &[u8]) -> Vec<u16> {
     d.as_chunks::<2>().0.iter().map(|w| u16le(w, 0)).collect()
 }
 
-/// The head of the script at `at`: the motion it plays, the frame it starts from (1: the first), and where its ops are.
-fn begins(d: &[u8], mut at: usize) -> Option<(u16, u16, usize)> {
+/// How a script can start besides 0: its motion stays turned as the one before was; after 0x69 that is how they stand
+/// from then on.
+const STAYS: [u16; 2] = [0x1e, 0x69];
+
+/// The head of the script at `at`: the motion it plays, the frame it starts from (1: the first), where its ops are, and
+/// which of `STAYS` it has.
+fn begins(d: &[u8], mut at: usize) -> Option<(u16, u16, usize, Option<u16>)> {
     let word = |at: usize| d.get(at..at + 2).map(|w| u16le(w, 0));
     while matches!(word(at)?, 0x6666 | 0x7777) {
         at += 2;
     }
-    match word(at)? {
-        0 => {}
-        // (these stay turned as the motion before them ended)
-        0x1e | 0x69 => at += 2,
-        _ => return None,
+    let stays = word(at).filter(|w| STAYS.contains(w));
+    if stays.is_some() {
+        at += 2;
+    } else if word(at)? != 0 {
+        return None;
     }
-    Some((word(at + 2)?, word(at + 4)?, at + 6))
+    Some((word(at + 2)?, word(at + 4)?, at + 6, stays))
 }
 
 /// The faces everybody makes, 8 tracks: at rest, hit, .., a blink. The fighters' own (section [24]) are numbered on.
@@ -179,8 +185,9 @@ fn keys(d: &[u8]) -> Result<Vec<Key>> {
     Ok(all.take(last + 1).collect())
 }
 
-/// What a script says: hits [[from, before, part]..], sounds [[frame, id]..] and `KEPT` ops [[frame, op, number]..], and
-/// the motions it plays, [[from frame, motion, what is added to the frame]..]. A script that goes on with another motion
+/// What a script says: hits [[from, before, part]..], sounds [[frame, id]..] and `KEPT` ops [[frame, op, number]..] (0:
+/// it goes on from that frame, 1 the first, again and again; `STAYS` where it starts), and the
+/// motions it plays, [[from frame, motion, what is added to the frame]..]. A script that goes on with another motion
 /// counts its frames anew; here they go on.
 #[derive(Default)]
 struct Script {
@@ -191,8 +198,10 @@ struct Script {
 }
 fn script(d: &[u8], at: usize) -> Script {
     let mut s = Script::default();
-    let Some((motion, from, mut at)) = begins(d, at) else { return s };
+    let Some((motion, from, mut at, stays)) = begins(d, at) else { return s };
     s.plays.push((from, motion, 0));
+    s.more.extend(stays.map(|w| [0, w, 0]));
+    let mut again = false;
     // (what is said has a part for the Japanese voices and one for the English)
     let mut quiet = false;
     let (mut frame, mut gone) = (0, 0);
@@ -207,7 +216,12 @@ fn script(d: &[u8], at: usize) -> Script {
                 let last = s.plays.last().map_or((0, motion, 0), |&p| p);
                 let now = i32::from(frame) + 1;
                 // (one that goes back to where it was is a loop)
-                if a != last.1 || next > now + last.2 {
+                if a == last.1 && next <= now + last.2 {
+                    if !again {
+                        s.more.push([frame, 0, (next + gone).clamp(0, 0xffff) as u16]);
+                    }
+                    again = true;
+                } else {
                     s.plays.push((frame + 1, a, next - now));
                     gone = now - next;
                 }
@@ -221,6 +235,8 @@ fn script(d: &[u8], at: usize) -> Script {
             4 => on = Some((frame, 1)),
             0x21 => on = Some((frame, a)),
             5 => s.hits.extend(on.take().map(|(from, part)| [from, frame, part])),
+            // (the loop's are those of its first time round)
+            0xa if again => {}
             _ if KEPT.contains(&op) => s.more.push([frame, op, if n > 1 { a } else { 0 }]),
             _ => {}
         }
@@ -627,11 +643,9 @@ mod tests {
             0x51, 2, 0, 0x55, 1, 1, 4, 0x51, 3, 0, 0x55, 1, 1, 6, 0x51, 4, 0xffff, 0,
         ];
         let s = script(&bytes(&words), 0);
-        // (the second motion's fourth frame, and its loop is not followed)
-        assert_eq!(
-            (s.sounds, s.more),
-            (vec![[0, 0x1513]], vec![[0, 0x14, 12], [90, 0x51, 2], [94, 0x51, 3], [96, 0x51, 4]])
-        );
+        // (the second motion's fourth frame, and its loop is not followed: it is said where it goes back to)
+        let more = [[0, 0x1e, 0], [0, 0x14, 12], [90, 0x51, 2], [94, 0x51, 3], [94, 0, 91], [96, 0x51, 4]];
+        assert_eq!((s.sounds, s.more), (vec![[0, 0x1513]], more.to_vec()));
         assert_eq!(s.plays, [(81, 0x1c8, 0), (91, 0x55, -90)]);
     }
 
