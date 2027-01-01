@@ -116,16 +116,34 @@ struct Look {
     shine: [u32; 2],
 }
 
+/// The colour of a vertex in the light on it, as Direct3D works it out.
+fn shade(lit: Option<&Drawn>, m: &Material, pos: [f32; 3], nrm: [f32; 3]) -> [f32; 3] {
+    let Some(d) = lit else { return [1.0; 3] };
+    if m.bright {
+        return [0, 1, 2].map(|i| m.diffuse[i].clamp(0.0, 1.0));
+    }
+    let turn = |v: [f32; 3], w: f32| {
+        [0, 1, 2].map(|k| (0..3).map(|i| v[i] * d.matrix[4 * i + k]).sum::<f32>() + w * d.matrix[12 + k])
+    };
+    let n = turn(nrm, 0.0);
+    let long = n.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+    let sum = d.lit.at(turn(pos, 1.0), n.map(|x| x / long));
+    let all = |i: usize| m.emissive[i] + m.ambient[i] * d.lit.ambient[i] + m.diffuse[i] * sum[i];
+    [0, 1, 2].map(|i| all(i).clamp(0.0, 1.0))
+}
+
 /// Primitives by look, their materials made at the end.
 struct Mesh<'a> {
     textures: &'a [Texture],
     prims: BTreeMap<Look, Prim>,
     triangles: usize,
+    /// where it is drawn and in what light, which goes into its vertices
+    lit: Option<&'a Drawn>,
 }
 
 impl<'a> Mesh<'a> {
     fn new(textures: &'a [Texture]) -> Self {
-        Mesh { textures, prims: BTreeMap::new(), triangles: 0 }
+        Mesh { textures, prims: BTreeMap::new(), triangles: 0, lit: None }
     }
 
     /// Adds an object; `place`: its vertex (part, index) -> (position, normal, joints).
@@ -143,7 +161,7 @@ impl<'a> Mesh<'a> {
                 uv: vec![],
                 idx: vec![],
                 material: None,
-                col: (m.prelit || look.mask.is_some()).then(Vec::new),
+                col: (m.prelit || look.mask.is_some() || self.lit.is_some()).then(Vec::new),
                 joints: skinned.then(Vec::new),
                 weights: skinned.then(Vec::new),
                 extras: None,
@@ -173,7 +191,12 @@ impl<'a> Mesh<'a> {
                             }
                             if let Some(c) = &mut p.col {
                                 // glTF's vertex colours are linear
-                                let [r, g, b, a] = if m.prelit { v.col[i] } else { [1.0; 4] };
+                                let [r, g, b, a] = if m.prelit {
+                                    v.col[i]
+                                } else {
+                                    let [r, g, b] = shade(self.lit, m, pos.map(|x| x as f32), nrm.map(|x| x as f32));
+                                    [r, g, b, 1.0]
+                                };
                                 // (the first picture lies by what it mirrors, so the mask cannot be made one with it)
                                 let a = look.mask.map_or(a, |t| a * self.textures[t].alpha_at(v.uv[i]));
                                 c.push([r.powf(2.2), g.powf(2.2), b.powf(2.2), a]);
@@ -214,7 +237,12 @@ impl<'a> Mesh<'a> {
             cull: m.cull != 0,
             prelit: m.prelit,
             scroll: m.scroll.map(f32::to_bits),
-            colour: if m.prelit { [1.0; 4] } else { m.diffuse }.map(f32::to_bits),
+            colour: match m.prelit {
+                true => [1.0; 4],
+                _ if self.lit.is_some() => [1.0, 1.0, 1.0, m.diffuse[3]],
+                _ => m.diffuse,
+            }
+            .map(f32::to_bits),
             mirrors: !m.prelit && layer.filter(mirrors).is_some(),
             sheen: sheen.filter(|_| (solid || soft) && !m.prelit),
             over: over.filter(|_| solid),
@@ -384,7 +412,7 @@ pub fn costume(game: &Game, e: &Entry, motions: bool) -> Result<(Vec<u8>, Value)
     g.add_root(2);
     g.add_root(body);
     for &i in &model.unplaced {
-        if let (Some(mesh), _) = object(&mut g, &x, i, &mut pictures)? {
+        if let Some(mesh) = object(&mut g, &x, i, None, &mut pictures)? {
             let n = g.add_node(json!({"name": format!("object{i:03}"), "mesh": mesh}));
             g.loose.push(n);
         }
@@ -431,17 +459,22 @@ fn picture(g: &mut Gltf, textures: &[Texture], t: usize, have: &mut HashMap<usiz
     Ok(i)
 }
 
-/// Object `i` as a mesh of its own (none if it is empty), and its triangles.
-fn object(g: &mut Gltf, x: &Xpr, i: usize, pictures: &mut HashMap<usize, usize>) -> Result<(Option<usize>, usize)> {
-    let mut mesh = Mesh::new(&x.textures);
+/// Object `i` as a mesh of its own (none if it is empty), as `lit` where it is drawn.
+fn object(
+    g: &mut Gltf,
+    x: &Xpr,
+    i: usize,
+    lit: Option<&Drawn>,
+    pictures: &mut HashMap<usize, usize>,
+) -> Result<Option<usize>> {
+    let mut mesh = Mesh { lit, ..Mesh::new(&x.textures) };
     let o = &x.objects[i];
     mesh.add(o, false, &|part, i| {
         let v = &o.parts[part];
         let n = v.nrm.get(i).map_or([0.0; 3], |n| n.map(f64::from));
         (v.pos[i].map(f64::from), n, [(0, 0.0); 3])
     });
-    let triangles = mesh.triangles;
-    Ok((mesh.finish(g, &format!("object{i:03}"), pictures)?, triangles))
+    mesh.finish(g, &format!("object{i:03}"), pictures)
 }
 
 /// How long of a stage's life is kept, in frames (60 a second); its last `LOOP` turn into the ones before its first, so
@@ -518,7 +551,16 @@ fn life(game: &Game, id: &str, part: u32, file: &[u8], effects: &[u8], x: &mut X
         stage.play(1, 0)?;
         scrolls(x, &before, &uvs(&stage, x)?);
         let had: BTreeSet<usize> = life.tracks.iter().map(|t| t.object).collect();
-        life.tracks.extend(stage.play(0, LOOP + LIFE)?.into_iter().filter(|t| !had.contains(&t.object)));
+        // (each behind what is drawn before it)
+        let mut next = 0;
+        for t in stage.play(0, LOOP + LIFE)? {
+            if had.contains(&t.object) {
+                next = life.tracks.iter().rposition(|o| o.object == t.object).map_or(next, |at| at + 1);
+            } else {
+                life.tracks.insert(next, t);
+                next += 1;
+            }
+        }
         life.flakes = stage.flakes()?;
     }
     Ok(life)
@@ -818,8 +860,30 @@ fn cycle<T: PartialEq>(mut v: Vec<T>) -> Vec<T> {
 /// One of a stage's files on its way into the glTF: its meshes by object, and its textures there.
 struct Source<'a> {
     x: &'a Xpr,
-    meshes: Vec<Option<usize>>,
+    /// by object, and by its light and how it is turned in that if that matters
+    meshes: HashMap<String, Option<usize>>,
     pictures: HashMap<usize, usize>,
+}
+
+impl<'a> Source<'a> {
+    fn new(x: &'a Xpr) -> Self {
+        Source { x, meshes: HashMap::new(), pictures: HashMap::new() }
+    }
+
+    /// An object as a mesh, as it is lit where it is drawn first.
+    fn mesh(&mut self, g: &mut Gltf, i: usize, first: &Drawn) -> Result<Option<usize>> {
+        let Some(o) = self.x.objects.get(i) else { return Ok(None) };
+        let lit = o.materials.iter().any(|m| !m.prelit).then_some(first);
+        let near = first.lit.lamps.iter().any(|l| l.fades.is_some());
+        let pose = first.matrix.map(|x| (x * 1000.0).round() as i32);
+        let key = lit.map_or(i.to_string(), |d| format!("{i} {:?} {:?}", d.lit, &pose[..if near { 16 } else { 12 }]));
+        if let Some(&m) = self.meshes.get(&key) {
+            return Ok(m);
+        }
+        let m = object(g, self.x, i, lit, &mut self.pictures)?;
+        self.meshes.insert(key, m);
+        Ok(m)
+    }
 }
 
 fn animate(g: &mut Gltf, name: &str, times: &[f32], channels: Vec<(usize, &str, Vec<Vec<f32>>)>, hows: Vec<&str>) {
@@ -845,6 +909,8 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
         if !life.scene && life.facing.get(&t.object).and_then(|f| f.ahead).is_some_and(|far| far < 1.0) {
             continue;
         }
+        // (what is there only between two of the steps is left out)
+        let Some(first) = t.keys[life.over..].iter().step_by(STEP).flatten().next() else { continue };
         let (name, mesh) = if t.object >= SPARK {
             let snow = t.object == FLAKES;
             let mesh = match points[usize::from(snow)] {
@@ -861,12 +927,10 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
         } else {
             let of = t.object / EFFECT;
             let i = t.object % EFFECT;
-            let Some(mesh) = sources[of].meshes.get(i).copied().flatten() else { continue };
+            let Some(mesh) = sources[of].mesh(g, i, first)? else { continue };
             (format!("{}{i:03}", ["object", "effect"][of]), mesh)
         };
         let gone = t.keys[life.over..].iter().any(Option::is_none);
-        // (what is there only between two of the steps is left out)
-        let Some(first) = t.keys[life.over..].iter().step_by(STEP).flatten().next() else { continue };
 
         // which pictures its own ones turn into
         let mut extras = json!({});
@@ -1008,18 +1072,6 @@ fn things(g: &mut Gltf, sources: &mut [Source; 2], life: &Life) -> Result<usize>
     Ok(moving)
 }
 
-/// The models of `x` that `tracks` have, as meshes.
-fn meshes(g: &mut Gltf, sources: &mut [Source; 2], tracks: &[Track], from: usize) -> Result<()> {
-    for t in tracks.iter().filter(|t| (from..SPARK).contains(&t.object)) {
-        let Source { x, meshes, pictures } = &mut sources[t.object / EFFECT];
-        let i = t.object % EFFECT;
-        if meshes.get(i) == Some(&None) {
-            meshes[i] = object(g, x, i, pictures)?.0;
-        }
-    }
-    Ok(())
-}
-
 /// A stage (or its place below number `part`) as GLB with what the gallery says about it, then its things and the GLB of
 /// their pieces; `effects`, `sprites`: the effects' file and its models.
 pub struct Staged {
@@ -1041,21 +1093,14 @@ pub fn stage(game: &Game, e: &Entry, part: u32, effects: &[u8], sprites: &Xpr) -
         }
     }
     let mut g = Gltf::default();
-    let mut triangles = 0;
-    let mut sources = [
-        Source { x: &x, meshes: vec![], pictures: HashMap::new() },
-        Source { x: sprites, meshes: vec![None; sprites.objects.len()], pictures: HashMap::new() },
-    ];
-    for i in 0..x.objects.len() {
-        let (mesh, n) = object(&mut g, &x, i, &mut sources[0].pictures)?;
-        sources[0].meshes.push(mesh);
-        triangles += n;
-    }
-    meshes(&mut g, &mut sources, &life.tracks, EFFECT)?;
+    let mut sources = [&x, sprites].map(Source::new);
     let moving = things(&mut g, &mut sources, &life)?;
-    for (i, mesh) in sources[0].meshes.iter().enumerate() {
-        let Some(mesh) = mesh else { continue };
-        if !life.tracks.iter().any(|t| t.object == i) {
+    // the sun's glow sticks out of the sky there, which the disc's renderer draws under everything
+    for n in g.nodes.iter_mut().filter(|n| id == "be2" && n["name"] == "object141") {
+        n["scale"] = json!([2, 2, 2]);
+    }
+    for i in (0..x.objects.len()).filter(|i| !life.tracks.iter().any(|t| t.object == *i)) {
+        if let Some(mesh) = object(&mut g, &x, i, None, &mut sources[0].pictures)? {
             let n = g.add_node(json!({"name": format!("object{i:03}"), "mesh": mesh}));
             g.loose.push(n);
         }
@@ -1063,14 +1108,13 @@ pub fn stage(game: &Game, e: &Entry, part: u32, effects: &[u8], sprites: &Xpr) -
     let props = g.loose.len();
     let title = STAGES.iter().find(|s| s.0 == id).map(|s| s.1);
     let scrolls = g.materials.iter().filter(|m| !m["extras"]["scroll"].is_null()).count();
-    let meta = json!({"triangles": triangles, "objects": x.objects.len(), "loose": props, "title": title, "moving": moving, "scrolls": scrolls});
+    let meta =
+        json!({"objects": x.objects.len(), "loose": props, "title": title, "moving": moving, "scrolls": scrolls});
     let mut pieces = None;
     if !sets.is_empty() {
         let mut g = Gltf::default();
-        let mut sources =
-            [&x, sprites].map(|x| Source { x, meshes: vec![None; x.objects.len()], pictures: HashMap::new() });
+        let mut sources = [&x, sprites].map(Source::new);
         for (n, tracks) in sets.into_iter().enumerate() {
-            meshes(&mut g, &mut sources, &tracks, 0)?;
             let (flakes, facing) = (life.flakes.clone(), life.facing.clone());
             let set = Some(n);
             let life =

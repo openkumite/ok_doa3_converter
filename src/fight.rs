@@ -414,6 +414,101 @@ pub fn person(exe: &Xbe, id: usize) -> Result<(f32, u8, Vec<u16>)> {
     Ok((f32le(weight, 0), *exe.at(SONGS)?.get(id).context("no song")?, cries))
 }
 
+/// By fighter: what is written under their intros and under their winning poses, 7 words a line (the Japanese, five
+/// languages' and the action it goes with), and the cameras of the latter.
+const INTRO_TEXTS: u32 = 0x30_4550;
+const WIN_TEXTS: u32 = 0x30_2df0;
+const WIN_CAMERAS: u32 = 0x2e_14c8;
+/// By fighter: [against whom, action].. of the winning poses and the intros, and the intros for anybody, by turns.
+const WINS_BY: u32 = 0x33_8078;
+const INTROS_BY: u32 = 0x33_8850;
+const INTROS: u32 = 0x33_8550;
+/// The first intro, and the winning poses for anybody; the others' come from 0xE1 on.
+const INTRO: u16 = 0xac;
+const WINS: std::ops::RangeInclusive<u16> = 0xad..=0xb1;
+/// Whoever comes last, and how a list says so.
+const LAST: (usize, u16) = (18, 0xe7);
+
+/// One of the camera's looks at a winner: [down, round them (angles of 65536), degrees, metres away, aside, up, ahead].
+pub type Look = [f32; 7];
+/// What a fighter shows before or after a fight.
+pub struct Show {
+    pub act: u16,
+    /// Only to this one.
+    pub foe: Option<usize>,
+    pub text: Option<String>,
+    /// From one look to the other in so many ticks, one after the other.
+    pub shots: Vec<(Look, Look, u32)>,
+}
+
+/// English text without its marks of how near the next letter is ("@-3", "@+3").
+fn plain(d: &[u8]) -> String {
+    let d: Vec<u8> = d.iter().copied().take_while(|&c| c != 0).collect();
+    let text = String::from_utf8_lossy(&d).into_owned();
+    let mut parts = text.split('@');
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |all, p| all + p.get(2..).unwrap_or_default())
+}
+fn texts(exe: &Xbe, list: u32, who: usize) -> Result<std::collections::HashMap<u16, String>> {
+    let mut all = std::collections::HashMap::new();
+    let d = exe.at(u32le(exe.at(list + 4 * who as u32)?, 0))?;
+    for r in d.as_chunks::<28>().0 {
+        let text = plain(exe.at(u32le(r, 4))?);
+        if text == "END" {
+            break;
+        }
+        all.insert(u16le(r, 24), text);
+    }
+    Ok(all)
+}
+/// The pairs of one of the lists above.
+fn by(exe: &Xbe, list: u32, who: usize) -> Result<Vec<(u16, u16)>> {
+    let d = exe.at(u32le(exe.at(list + 4 * who as u32)?, 0))?;
+    Ok(d.as_chunks::<4>().0.iter().map(|r| (u16le(r, 0), u16le(r, 2))).take_while(|p| p.1 != 0xffff).collect())
+}
+fn shots(exe: &Xbe, who: usize, k: usize) -> Result<Vec<(Look, Look, u32)>> {
+    let list = exe.at(u32le(exe.at(WIN_CAMERAS + 4 * who as u32)?, 0))?;
+    if k >= u32le(list, 4) as usize {
+        return Ok(vec![]);
+    }
+    let d = exe.at(u32le(exe.at(u32le(list, 0) + 4 * k as u32)?, 0))?;
+    let look = |d: &[u8]| {
+        let angle = |o: usize| u32le(d, o) as i32 as f32;
+        [angle(0), angle(4), f32le(d, 12), f32le(d, 16), f32le(d, 20), f32le(d, 24), f32le(d, 28)]
+    };
+    let shot = |i: u32| {
+        let d = exe.at(u32le(exe.at(u32le(d, 0) + 4 * i)?, 0))?.get(..76).context("a short camera")?;
+        Ok((look(d), look(&d[36..]), u32le(d, 72)))
+    };
+    (0..u32le(d, 4)).map(shot).collect()
+}
+/// Their intros and their winning poses; `there`: they have a motion for this action.
+pub fn shows(exe: &Xbe, who: usize, there: impl Fn(u16) -> bool) -> Result<[Vec<Show>; 2]> {
+    let mut all = [vec![], vec![]];
+    let for_whom = |p: &(u16, u16)| {
+        if p.0 == LAST.1 { Some((Some(LAST.0), p.1)) } else { (p.0 < 32).then_some((Some(p.0.into()), p.1)) }
+    };
+    let mut intros: Vec<_> = by(exe, INTROS, who)?.iter().map(|p| (None, p.1)).collect();
+    intros.push((None, INTRO));
+    intros.extend(by(exe, INTROS_BY, who)?.iter().filter_map(for_whom));
+    let wins = by(exe, WINS_BY, who)?;
+    let wins: Vec<_> = WINS.map(|n| (None, n)).chain(wins.iter().filter_map(for_whom)).collect();
+    for (out, acts, list) in [(0, intros, INTRO_TEXTS), (1, wins, WIN_TEXTS)] {
+        let texts = texts(exe, list, who)?;
+        for (foe, act) in acts {
+            // (one of them never says a word)
+            let silent = !texts.is_empty() && !texts.contains_key(&act);
+            if silent || !there(act) || all[out].iter().any(|s: &Show| (s.act, s.foe) == (act, foe)) {
+                continue;
+            }
+            let k = if act < 0xe1 { act.wrapping_sub(*WINS.start()) } else { act - 0xe1 + 5 };
+            let shots = if out == 1 { shots(exe, who, k.into())? } else { vec![] };
+            all[out].push(Show { act, foe, text: texts.get(&act).cloned(), shots });
+        }
+    }
+    Ok(all)
+}
+
 /// A fighter's file as JSON: the numbers above as they are, the commands' bytes in reading order.
 pub fn fighter(d: &[u8]) -> Result<Value> {
     let b = Bin::new(d)?;
@@ -478,6 +573,11 @@ mod tests {
         let b = Bin { d: &d, heads: vec![] };
         assert_eq!(b.command(0x96).unwrap(), [2, 4, 0, 6, 0x22, 1, 0x1d]);
         assert!(b.command(3).is_err());
+    }
+
+    #[test]
+    fn texts_lose_their_marks() {
+        assert_eq!(plain(b"F@-3arewell! How@+3.@+3.@+3.\0x"), "Farewell! How...");
     }
 
     #[test]

@@ -71,8 +71,12 @@ pub struct Draw {
 
 pub struct Material {
     pub flags: u32,
+    /// no light falls on it: clouds, painted shadows, flames
+    pub bright: bool,
     pub diffuse: [f32; 4],
+    pub ambient: [f32; 3],
     pub specular: [f32; 3],
+    pub emissive: [f32; 3],
     pub power: f32,
     pub layers: Vec<Layer>,
     /// triangle strips of the index buffer
@@ -221,8 +225,11 @@ fn object(d: &D, o: usize) -> Result<Object> {
         let s: [f32; 4] = d.f(m + 0x44)?;
         materials.push(Material {
             flags: d.u32(m + 8)?,
+            bright: d.u32(m + 0x20)? & 2 != 0,
             diffuse: d.f(m + 0x24)?,
+            ambient: d.f(m + 0x34)?,
             specular: [s[0], s[1], s[2]],
+            emissive: d.f(m + 0x54)?,
             power: d.f::<1>(m + 0x64)?[0],
             layers,
             draws,
